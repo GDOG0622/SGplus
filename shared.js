@@ -1,6 +1,6 @@
 export const MODULE_NAME = 'smart_resource_groups';
 export const DISPLAY_NAME = 'SGplus';
-export const VERSION = '3.4.0';
+export const VERSION = '3.5.0';
 
 export const ROOT_ID = 'srg-root';
 export const POPOVER_ID = 'srg-popover';
@@ -23,6 +23,18 @@ export const DEFAULT_SETTINGS = Object.freeze({
     enhancePromptEntries: true,
     collapsePresetInterface: true,
     promptDragLocked: false,
+    promptDragOptimization: true,
+    promptMobileWholeRowDrag: false,
+    promptQuickActions: true,
+    promptFastSwitch: false,
+    promptScrollOptimization: false,
+    promptEditInMenu: false,
+    promptSearch: true,
+    promptCodeMirror: false,
+    promptSnapshots: true,
+    promptLibraryEnabled: true,
+    promptFavoritesEnabled: false,
+    promptFavorites: {},
     promptAutoSaveOnEntryEdit: false,
     promptGroups: {},
     promptLibrary: { version: 1, items: [], groups: [], collapsed: true },
@@ -123,10 +135,17 @@ export function loadSettings() {
     if (!extensionSettings || typeof extensionSettings !== 'object') {
         throw new Error('当前 SillyTavern 未提供 extensionSettings');
     }
-    extensionSettings[MODULE_NAME] = mergeDefaults(DEFAULT_SETTINGS, extensionSettings[MODULE_NAME]);
+    const previous = extensionSettings[MODULE_NAME];
+    extensionSettings[MODULE_NAME] = mergeDefaults(DEFAULT_SETTINGS, previous);
     settings = extensionSettings[MODULE_NAME];
+    if (previous?.enhancePromptEntries === false) {
+        for (const key of ['promptLibraryEnabled', 'promptSearch', 'promptQuickActions', 'promptDragOptimization']) {
+            if (!Object.hasOwn(previous, key)) settings[key] = false;
+        }
+    }
     if (!settings.resources || typeof settings.resources !== 'object' || Array.isArray(settings.resources)) settings.resources = {};
     if (!settings.promptGroups || typeof settings.promptGroups !== 'object' || Array.isArray(settings.promptGroups)) settings.promptGroups = {};
+    if (!settings.promptFavorites || typeof settings.promptFavorites !== 'object' || Array.isArray(settings.promptFavorites)) settings.promptFavorites = {};
     if (!settings.promptLibrary || typeof settings.promptLibrary !== 'object' || Array.isArray(settings.promptLibrary)) {
         settings.promptLibrary = { version: 1, items: [], groups: [], collapsed: true };
     }

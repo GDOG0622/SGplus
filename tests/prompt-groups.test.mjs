@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setContext } from '../shared.js';
 import { buildBlocks, normalizePromptState, readCompatibleState } from '../prompts/state.js';
 import { normalizeLibrary } from '../prompts/library.js';
+import { applyEntryStates, captureEntryStates, normalizeSnapshots } from '../prompts/snapshots.js';
 import { normalizeScope } from '../regex/state.js';
 import { applyBlocks, buildBlocks as buildBlockModel, moveBlockBy, placeBlockAt } from '../blocks.js';
 
@@ -14,7 +15,7 @@ function withExtensions(extensions) {
     const state = normalizePromptState(null);
     assert.deepEqual(state.groups, [], 'a missing state must normalize to an empty one');
     assert.deepEqual(state.assignments, {});
-    assert.equal('favorites' in state, false, 'favourites were removed and must not come back');
+    assert.equal('favorites' in state, false, 'favorites must remain independent of grouping state');
 }
 
 {
@@ -210,5 +211,33 @@ function withExtensions(extensions) {
     assert.deepEqual(items.map(item => item.id), ['a', 'b'], 'the host array must be left untouched');
 }
 
+{
+    const order = [
+        { identifier: 'a', enabled: true },
+        { identifier: 'b', enabled: false },
+        { identifier: 'new', enabled: true },
+        { identifier: 'protected', enabled: true },
+    ];
+    const stored = normalizeSnapshots({
+        currentVersion: 'v1',
+        versions: [
+            { id: 'v1', name: ' 闲聊 ', states: { a: false, b: true, missing: true, malformed: 'false' } },
+            { id: 'v1', name: '重复', states: { a: true } },
+            { id: 'v2', name: '空', states: [] },
+        ],
+    });
+    assert.deepEqual(stored, { currentVersion: 'v1', versions: [
+        { id: 'v1', name: '闲聊', states: { a: false, b: true, missing: true } },
+    ] });
+    assert.equal(applyEntryStates(order, stored.versions[0].states), 2);
+    assert.deepEqual(captureEntryStates(order), { a: false, b: true, new: true, protected: true });
+    assert.equal(applyEntryStates(order, stored.versions[0].states, {
+        exact: true,
+        canToggle: identifier => identifier !== 'protected',
+    }), 1);
+    assert.deepEqual(captureEntryStates(order), { a: false, b: true, new: false, protected: true });
+    assert.deepEqual(order.map(entry => entry.identifier), ['a', 'b', 'new', 'protected']);
+}
+
 setContext(null);
-console.log('prompt-groups.test.mjs: prompt entry, library and regex models verified');
+console.log('prompt-groups.test.mjs: grouping, library, snapshots and regex models verified');

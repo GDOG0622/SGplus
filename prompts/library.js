@@ -163,6 +163,7 @@ export function insertLibraryItems(itemIds, { groupId = '' } = {}) {
 
 /** Asks where new entries should land, but only when there is a choice to make. */
 export async function chooseInsertGroup() {
+    if (!settings?.enhancePromptEntries) return { groupId: '' };
     const groups = readState().groups;
     if (!groups.length) return { groupId: '' };
     const answer = await promptText(

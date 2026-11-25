@@ -1,5 +1,6 @@
 import { familyKey, inferGroups, normalizeName } from '../grouping.js';
 import {
+    bindSearchInput,
     confirmAction,
     DISPLAY_NAME,
     escapeHtml,
@@ -19,11 +20,14 @@ import {
     getScrollContainer,
     getTokenCounts,
     invokeNativeHandler,
+    isDeletionAllowed,
     isToggleAllowed,
     renderNativeList,
     saveHostServiceSettings,
     scheduleHostRender,
 } from './host.js';
+import { getFavoriteIds, refreshFavoriteRow, removeFavorites, syncFavorites, toggleFavorite } from './favorites.js';
+import { bindPromptDrag, cancelPromptDrag } from './drag.js';
 import {
     chooseInsertGroup,
     createLibraryGroup,
@@ -45,9 +49,11 @@ import {
     assignPrompt,
     buildBlocks,
     createGroup,
+    createEmptyState,
     deleteGroup,
     findGroup,
     moveBlock,
+    movePromptNextTo,
     movePromptWithin,
     normalizeOrder,
     placeBlock,
@@ -64,18 +70,58 @@ const view = {
     search: '',
     selecting: false,
     selection: new Set(),
+    rangeStart: null,
+    librarySelecting: false,
+    librarySelection: new Set(),
 };
 
 let renderScheduled = false;
 
 export function isTakeoverEnabled() {
+    return Boolean(settings?.enabled && (isGroupingEnabled() || settings.promptLibraryEnabled || settings.promptFavoritesEnabled
+        || settings.promptSearch || settings.promptEditInMenu || settings.promptQuickActions || usesCustomDrag() || settings.promptDragLocked));
+}
+
+export function isGroupingEnabled() {
     return Boolean(settings?.enabled && settings?.enhancePromptEntries);
 }
 
+export function managesDrag() {
+    return isTakeoverEnabled() && (isGroupingEnabled() || usesCustomDrag() || settings.promptDragLocked || Boolean(normalizeName(view.search)));
+}
+
+function usesCustomDrag() {
+    return settings.promptDragOptimization || (settings.promptMobileWholeRowDrag && isCoarsePointer());
+}
+
+export function makeGroupedDraggable() {
+    if (!isGroupingEnabled() || usesCustomDrag() || settings.promptDragLocked
+        || view.selecting || view.rangeStart !== null || normalizeName(view.search)) return;
+    const list = getPromptManager()?.listElement;
+    const $ = globalThis.jQuery;
+    if (!list || !$?.fn?.sortable) return;
+    $(list).sortable({
+        items: '> li.sgp-row:not(.sgp-group-member-collapsed)',
+        handle: '.drag-handle',
+        update(_event, ui) {
+            const row = ui.item[0];
+            const next = row.nextElementSibling;
+            const previous = row.previousElementSibling;
+            $(list).sortable('cancel');
+            if (next?.matches('li.sgp-row:not(.sgp-group-member-collapsed)') && dropPrompt(row, next, false)) rerender();
+            else if (previous?.matches('li.sgp-row:not(.sgp-group-member-collapsed), li.sgp-group') && dropPrompt(row, previous, true)) rerender();
+        },
+    });
+}
+
 export function resetView() {
+    cancelPromptDrag();
     view.search = '';
     view.selecting = false;
     view.selection.clear();
+    view.rangeStart = null;
+    view.librarySelecting = false;
+    view.librarySelection.clear();
 }
 
 function promptLabel(identifier) {
@@ -85,7 +131,9 @@ function promptLabel(identifier) {
 function matchesSearch(identifier) {
     const query = normalizeName(view.search).toLocaleLowerCase();
     if (!query) return true;
-    return promptLabel(identifier).toLocaleLowerCase().includes(query);
+    const prompt = getPromptById(identifier);
+    return promptLabel(identifier).toLocaleLowerCase().includes(query)
+        || String(prompt?.content ?? '').toLocaleLowerCase().includes(query);
 }
 
 /** Builds one flat group-header row; member prompts remain native sibling rows. */
@@ -97,7 +145,7 @@ function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
 
     return `
         <li class="sgp-block pgm-group sgp-group sgp-group-head ${collapsed ? 'collapsed' : ''} ${muted ? 'sgp-group-muted' : ''}" data-sgp-group="${escapeHtml(group.id)}" data-sgp-block="${escapeHtml(group.id)}">
-            <span class="pgm-drag sgp-block-drag" draggable="${dragEnabled ? 'true' : 'false'}" data-sgp-drag-block="${escapeHtml(group.id)}" title="拖动分组排序">⠿</span>
+            <span class="pgm-drag sgp-block-drag" draggable="${dragEnabled && !isCoarsePointer() ? 'true' : 'false'}" data-sgp-drag-block="${escapeHtml(group.id)}" title="拖动分组排序">⠿</span>
             <button type="button" class="pgm-group-toggle sgp-group-toggle" data-sgp-collapse="${escapeHtml(group.id)}" aria-expanded="${collapsed ? 'false' : 'true'}">
                 <span class="pgm-chevron">▾</span><strong class="pgm-group-name">${escapeHtml(group.name)}</strong><span class="pgm-count">${enabledCount}/${block.members.length}</span>
             </button>
@@ -126,7 +174,7 @@ function createNodes(html) {
  * edit/toggle/detach nodes are retained, so their event handlers and any
  * custom CSS that targets the host row continue to work.
  */
-function decorateNativeRow(row, entry, { dragEnabled, state, collapsed = false, blockId = '' }) {
+function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, collapsed = false, blockId = '' }) {
     const identifier = entry.identifier;
     const prompt = getPromptById(identifier);
     if (!prompt) return null;
@@ -137,11 +185,12 @@ function decorateNativeRow(row, entry, { dragEnabled, state, collapsed = false, 
     row.classList.add('sgp-row');
     row.classList.toggle('sgp-row-muted', muted);
     row.classList.toggle('sgp-row-selected', view.selection.has(identifier));
+    row.classList.toggle('sgp-range-start', view.rangeStart === identifier);
     row.classList.toggle('sgp-loose-row', !groupId);
     row.classList.toggle('sgp-group-member-collapsed', collapsed);
     row.dataset.sgpGroupMember = groupId;
     row.dataset.sgpBlock = blockId || groupId || identifier;
-    row.draggable = Boolean(dragEnabled && !view.selecting);
+    row.draggable = Boolean(dragEnabled && !isCoarsePointer());
 
     const nameCell = row.querySelector(`.${getPrefix()}prompt_manager_prompt_name`);
     if (muted && nameCell) {
@@ -153,9 +202,11 @@ function decorateNativeRow(row, entry, { dragEnabled, state, collapsed = false, 
     }
 
     const handle = row.querySelector('.drag-handle');
-    if (handle) {
+    if (handle && managesDrag()) {
         handle.hidden = view.selecting;
-        handle.classList.toggle('ui-sortable-handle', Boolean(dragEnabled && !view.selecting));
+        const nativeGroupDrag = grouped && !usesCustomDrag() && !settings.promptDragLocked && !normalizeName(view.search)
+            && view.rangeStart === null;
+        handle.classList.toggle('ui-sortable-handle', Boolean((dragEnabled || nativeGroupDrag) && !view.selecting));
         handle.toggleAttribute('data-sgp-row-handle', Boolean(dragEnabled && !view.selecting));
     }
     if (view.selecting && nameCell) {
@@ -170,36 +221,66 @@ function decorateNativeRow(row, entry, { dragEnabled, state, collapsed = false, 
 
     const controls = row.querySelector('.prompt_manager_prompt_controls');
     if (!controls) return row;
+    const nativeToggle = controls.querySelector('.prompt-manager-toggle-action');
+    if (settings.promptQuickActions && nativeToggle) {
+        nativeToggle.addEventListener('click', event => {
+            if (!settings?.enabled || !settings.promptQuickActions) return;
+            event.stopImmediatePropagation();
+            toggleEntry(row.closest('ul'), identifier);
+        }, true);
+    }
+    const nativeEdit = settings.promptEditInMenu ? controls.querySelector('.prompt-manager-edit-action') : null;
+    if (!grouped && !settings.promptLibraryEnabled && !settings.promptFavoritesEnabled && !nativeEdit) return row;
     controls.parentElement?.classList.add('sgp-controls-cell');
     for (const child of [...controls.children]) {
         if (child.classList.length === 1 && child.classList.contains('fa-solid')) child.remove();
     }
 
-    const nativeDetach = controls.querySelector('.prompt-manager-detach-action');
-    const actionButton = (action, icon, title) => `<span class="menu_button sgp-prompt-action" data-sgp-row-action="${action}" data-sgp-row-id="${escapeHtml(identifier)}" title="${title}"><i class="fa-solid ${icon}"></i></span>`;
+    const nativeDetach = grouped ? controls.querySelector('.prompt-manager-detach-action') : null;
+    const actionButton = (action, icon, title) => `<button type="button" class="menu_button sgp-prompt-action" data-sgp-row-action="${action}" data-sgp-row-id="${escapeHtml(identifier)}" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
     const actions = document.createElement('span');
     actions.className = 'sgp-prompt-actions';
     actions.setAttribute('aria-hidden', 'true');
     actions.innerHTML = [
-        actionButton('move', 'fa-folder-tree', '移动到分组'),
-        actionButton('library', 'fa-database', '添加到全局库'),
-        actionButton('up', 'fa-arrow-up', '上移条目'),
-        actionButton('down', 'fa-arrow-down', '下移条目'),
-        actionButton('copy', 'fa-copy', '复制条目'),
+        grouped ? actionButton('move', 'fa-folder-tree', '移动到分组') : '',
+        grouped ? actionButton('range', 'fa-object-group', '从这里选择分组范围') : '',
+        settings.promptLibraryEnabled ? actionButton('library', 'fa-database', '添加到全局库') : '',
+        settings.promptFavoritesEnabled ? actionButton('favorite', favorite ? 'fa-star-half-stroke' : 'fa-star', favorite ? '取消收藏' : '收藏条目') : '',
+        grouped ? actionButton('up', 'fa-arrow-up', '上移条目') : '',
+        grouped ? actionButton('down', 'fa-arrow-down', '下移条目') : '',
+        grouped ? actionButton('copy', 'fa-copy', '复制条目') : '',
+        grouped && isDeletionAllowed(prompt) ? actionButton('delete', 'fa-trash', '删除条目定义') : '',
     ].join('');
+    if (nativeEdit) {
+        nativeEdit.classList.add('sgp-prompt-action');
+        nativeEdit.title = '编辑条目';
+        actions.prepend(nativeEdit);
+    }
     if (nativeDetach) {
         nativeDetach.classList.add('sgp-prompt-action', 'danger');
         nativeDetach.title = '从预设移除';
         actions.appendChild(nativeDetach);
     }
 
-    const more = document.createElement('span');
+    const more = document.createElement('button');
+    more.type = 'button';
     more.className = 'menu_button sgp-prompt-icon-button sgp-more';
     more.dataset.sgpMenu = identifier;
     more.title = '更多操作';
+    more.setAttribute('aria-label', more.title);
     more.setAttribute('aria-expanded', 'false');
     more.innerHTML = '<i class="fa-solid fa-ellipsis"></i>';
     controls.prepend(actions, more);
+    if (favorite) {
+        const star = document.createElement('button');
+        star.type = 'button';
+        star.className = 'menu_button sgp-prompt-icon-button fa-solid fa-star';
+        star.dataset.sgpRowAction = 'favorite';
+        star.dataset.sgpRowId = identifier;
+        star.title = '取消收藏';
+        star.setAttribute('aria-label', star.title);
+        controls.prepend(star);
+    }
     return row;
 }
 
@@ -216,6 +297,7 @@ function renderLibrary() {
 
     const renderItems = items => items.map(item => `
         <li class="sgp-library-row" data-sgp-library-item="${escapeHtml(item.id)}">
+            ${view.librarySelecting ? `<input type="checkbox" data-sgp-library-select="${escapeHtml(item.id)}" aria-label="选择 ${escapeHtml(item.name)}" ${view.librarySelection.has(item.id) ? 'checked' : ''}>` : ''}
             <span class="sgp-library-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
             <span class="sgp-library-actions">
                 <span class="sgp-library-inline-actions" aria-hidden="true">
@@ -254,7 +336,7 @@ function renderLibrary() {
 
     const body = collapsed
         ? ''
-        : `${sections.join('') || '<div class="sgp-library-empty-large">全局库还是空的。在任意条目的“⋯”菜单里选“添加到全局库”，即可跨预设复用。</div>'}`;
+        : `${view.librarySelecting ? renderLibraryBatch(library) : ''}${sections.join('') || '<div class="sgp-library-empty-large">全局库还是空的。在任意条目的“⋯”菜单里选“添加到全局库”，即可跨预设复用。</div>'}`;
 
     return `
         <div class="sgp-library ${collapsed ? 'collapsed' : ''}">
@@ -264,6 +346,7 @@ function renderLibrary() {
                 </button>
                 <div class="sgp-library-head-actions">
                     <button type="button" class="pgm-row-btn" data-sgp-library-add-group title="新建库分组"><i class="fa-solid fa-folder-plus"></i></button>
+                    <button type="button" class="pgm-row-btn" data-sgp-library-batch-mode title="${view.librarySelecting ? '退出批量选择' : '批量选择库条目'}"><i class="fa-solid ${view.librarySelecting ? 'fa-xmark' : 'fa-list-check'}"></i></button>
                     <button type="button" class="pgm-row-btn sgp-library-tools-more" data-sgp-library-tools-menu title="库工具" aria-expanded="false"><i class="fa-solid fa-ellipsis"></i></button>
                     <span class="sgp-library-tools-actions" aria-hidden="true">
                         <button type="button" class="pgm-row-btn" data-sgp-library-export title="导出库"><i class="fa-solid fa-file-export"></i></button>
@@ -277,11 +360,28 @@ function renderLibrary() {
     `;
 }
 
+function renderLibraryBatch(library) {
+    const disabled = view.librarySelection.size ? '' : 'disabled';
+    return `<div class="sgp-library-batch">
+        <span>已选 ${view.librarySelection.size} 条</span>
+        <button type="button" class="menu_button" data-sgp-library-batch="insert" ${disabled}>插入预设</button>
+        <select aria-label="批量移动到库分组" data-sgp-library-batch="move" ${disabled}>
+            <option value="">移动到库分组</option><option value="__none">未分组</option>
+            ${library.groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('')}
+        </select>
+        <button type="button" class="menu_button" data-sgp-library-batch="delete" ${disabled}>删除</button>
+    </div>`;
+}
+
 function renderListHeader(state, counts) {
     const order = getPromptOrder();
     const locked = Boolean(settings.promptDragLocked);
     const selectedCount = view.selection.size;
-    const tokenTotal = order.reduce((sum, entry) => sum + (entry.enabled === false ? 0 : Number(counts[entry.identifier]) || 0), 0);
+    const mutedGroups = new Set(state.groups.filter(group => group.enabled === false).map(group => group.id));
+    const tokenTotal = order.reduce((sum, entry) => (
+        sum + (entry.enabled === false || (entry.identifier !== 'main' && mutedGroups.has(state.assignments[entry.identifier]))
+            ? 0 : Number(counts[entry.identifier]) || 0)
+    ), 0);
 
     const batchBar = view.selecting
         ? `
@@ -306,11 +406,39 @@ function renderListHeader(state, counts) {
             <span class="sgp-token-total">预设总 Token: ${tokenTotal || '计算中'}</span>
             <span class="sgp-list-head-actions">
                 <button type="button" class="menu_button fa-solid ${view.selecting ? 'fa-xmark' : 'fa-folder-plus'}" data-sgp-select-mode="${view.selecting ? 'off' : 'on'}" title="${view.selecting ? '取消分组选择' : '创建预设分组'}"></button>
+                <button type="button" class="menu_button fa-solid ${view.rangeStart === null ? 'fa-object-group' : 'fa-xmark'}" data-sgp-range-mode title="${view.rangeStart === null ? '按范围创建分组' : '取消范围选择'}" aria-label="${view.rangeStart === null ? '按范围创建分组' : '取消范围选择'}"></button>
                 <button type="button" class="menu_button fa-solid ${locked ? 'fa-lock' : 'fa-lock-open'} sgp-lock ${locked ? 'active' : ''}" data-sgp-lock title="${locked ? '解锁预设拖拽' : '锁定预设拖拽'}"></button>
             </span>
         </li>
         ${batchBar ? `<li class="sgp-block sgp-batch-block">${batchBar}</li>` : ''}
+        ${view.rangeStart === null ? '' : `<li class="sgp-range-hint">${view.rangeStart ? '选择分组的最后一条' : '选择分组的第一条'}</li>`}
     `;
+}
+
+function syncSearch(list) {
+    const anchor = getPromptManager()?.containerElement ?? list;
+    let search = document.getElementById('sgp-prompt-search');
+    if (!settings.promptSearch) {
+        search?.remove();
+        return;
+    }
+    if (!search || search.parentElement !== anchor.parentElement) {
+        search?.remove();
+        search = document.createElement('input');
+        search.id = 'sgp-prompt-search';
+        search.className = 'text_pole';
+        search.type = 'text';
+        search.placeholder = '搜索条目名称或内容';
+        search.setAttribute('aria-label', search.placeholder);
+        bindSearchInput(search, ({ value }) => {
+            if (!search.isConnected || !settings?.promptSearch) return;
+            view.search = value;
+            cancelPromptDrag();
+            rerender();
+        });
+        anchor.before(search);
+    }
+    if (document.activeElement !== search && search.value !== view.search) search.value = view.search;
 }
 
 function syncLibraryHost(list) {
@@ -329,6 +457,13 @@ export function removeLibraryHost() {
     document.getElementById(LIBRARY_HOST_ID)?.remove();
 }
 
+export function removeListEnhancements() {
+    cancelPromptDrag();
+    removeLibraryHost();
+    removeFavorites();
+    document.getElementById('sgp-prompt-search')?.remove();
+}
+
 /** Draws the grouped prompt list into SillyTavern's own list element. */
 export async function renderGroupedList() {
     closeRowMenu();
@@ -336,22 +471,39 @@ export async function renderGroupedList() {
     const manager = getPromptManager();
     const list = manager?.listElement;
     if (!list) return;
-    const state = readState();
+    cancelPromptDrag();
+    const grouped = isGroupingEnabled();
+    if (!grouped) {
+        view.selecting = false;
+        view.selection.clear();
+        view.rangeStart = null;
+    }
+    if (!settings.promptSearch) view.search = '';
+    const state = grouped ? readState() : createEmptyState();
     const counts = getTokenCounts();
     const searching = Boolean(normalizeName(view.search));
-    const dragEnabled = !searching && !view.selecting && !settings.promptDragLocked && !isCoarsePointer();
+    const dragEnabled = !searching && !view.selecting && view.rangeStart === null && !settings.promptDragLocked && usesCustomDrag();
     const blocks = buildBlocks(state, getPromptOrder());
 
     const scroller = getScrollContainer();
     const previousScrollTop = scroller?.scrollTop ?? 0;
     await renderNativeList();
+    if (!isTakeoverEnabled() || grouped !== isGroupingEnabled() || list !== manager.listElement || !list.isConnected) return;
 
     const nativeRows = new Map(
         [...list.querySelectorAll('li[data-pm-identifier]')]
             .map(row => [row.dataset.pmIdentifier, row]),
     );
     const fragment = document.createDocumentFragment();
-    for (const node of createNodes(renderListHeader(state, counts))) fragment.appendChild(node);
+    if (grouped) {
+        for (const node of createNodes(renderListHeader(state, counts))) fragment.appendChild(node);
+    } else {
+        const header = list.querySelector(`.${getPrefix()}prompt_manager_list_head`);
+        if (header) fragment.appendChild(header);
+        const divider = list.querySelector(`.${getPrefix()}prompt_manager_list_separator`);
+        if (divider) fragment.appendChild(divider);
+    }
+    const favorites = new Set(getFavoriteIds());
 
     for (let index = 0; index < blocks.length; index++) {
         const block = blocks[index];
@@ -367,6 +519,8 @@ export async function renderGroupedList() {
                 const decorated = row && decorateNativeRow(row, entry, {
                     dragEnabled,
                     state,
+                    grouped,
+                    favorite: favorites.has(entry.identifier),
                     collapsed,
                     blockId: block.group.id,
                 });
@@ -377,7 +531,7 @@ export async function renderGroupedList() {
         const entry = block.members[0];
         if (!entry || !matchesSearch(entry.identifier)) continue;
         const row = nativeRows.get(entry.identifier);
-        const decorated = row && decorateNativeRow(row, entry, { dragEnabled, state, blockId: block.id });
+        const decorated = row && decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite: favorites.has(entry.identifier), blockId: block.id });
         if (decorated) fragment.appendChild(decorated);
     }
 
@@ -386,8 +540,14 @@ export async function renderGroupedList() {
     }
     list.replaceChildren(fragment);
 
-    syncLibraryHost(list);
-    destroyNativeSortable();
+    if (settings.promptLibraryEnabled) syncLibraryHost(list);
+    else removeLibraryHost();
+    syncFavorites(list, { matchesSearch, toggleEntry: (id, row) => {
+        if (settings.promptQuickActions) toggleEntry(list, id);
+        else invokeNativeHandler('handleToggle', row);
+    } });
+    syncSearch(list);
+    if (managesDrag()) destroyNativeSortable();
     bindListEvents(list, { dragEnabled, searching });
     if (scroller && previousScrollTop) {
         scroller.scrollTop = Math.min(previousScrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
@@ -401,12 +561,30 @@ export function rerender() {
     requestAnimationFrame(() => {
         renderScheduled = false;
         if (!isTakeoverEnabled()) return;
-        void renderGroupedList();
+        const manager = getPromptManager();
+        void manager?.renderPromptManagerListItems().then(() => manager.makeDraggable());
     });
 }
 
 function rowFor(list, identifier) {
     return list.querySelector(`[data-pm-identifier="${CSS.escape(identifier)}"]`);
+}
+
+export function updateEditedRow(identifier, previous) {
+    const manager = getPromptManager();
+    const list = manager?.listElement;
+    const row = list && rowFor(list, identifier);
+    const prompt = getPromptById(identifier);
+    if (!row || !prompt || normalizeName(view.search)) return false;
+    const visualFields = ['role', 'marker', 'system_prompt', 'forbid_overrides', 'injection_position', 'injection_depth'];
+    if (visualFields.some(field => !Object.is(previous[field], prompt[field]))) return false;
+    const name = row.querySelector('[data-pm-name]');
+    const label = name?.querySelector('a[title], span[title]:not(.fa-solid)');
+    if (!label) return false;
+    label.title = label.textContent = prompt.name ?? '';
+    name.dataset.pmName = label.textContent;
+    refreshFavoriteRow(identifier, prompt);
+    return true;
 }
 
 /** Flips a prompt on or off in place, then defers the expensive token recount. */
@@ -430,7 +608,8 @@ function toggleEntry(list, identifier) {
             toggle.title = entry.enabled !== false ? '停用此条目' : '启用此条目';
         }
     }
-    updateGroupCounters(list);
+    refreshFavoriteRow(identifier);
+    if (isGroupingEnabled()) updateGroupCounters(list);
     scheduleHostRender();
 }
 
@@ -581,15 +760,36 @@ async function runRowAction(list, identifier, action, anchor) {
         return;
     }
     closeRowMenu();
+    if (action === 'range') {
+        startGroupRange(identifier);
+        return;
+    }
     if ((action === 'up' || action === 'down') && movePromptWithin(identifier, action === 'up' ? -1 : 1)) rerender();
     if (action === 'copy') copyEntry(identifier);
     if (action === 'library' && storePromptInLibrary(identifier)) rerender();
+    if (action === 'favorite' && settings.promptFavoritesEnabled) {
+        toggleFavorite(identifier);
+        rerender();
+    }
     if (action === 'edit') invokeNativeHandler('handleEdit', row.querySelector('.prompt-manager-inspect-action') || row);
     if (action === 'inspect') invokeNativeHandler('handleInspect', row.querySelector('.prompt-manager-inspect-action') || row);
     if (action === 'detach') {
         if (!await confirmAction('从预设移除', `把“${prompt.name ?? identifier}”从当前预设的条目列表移除？条目定义仍然保留，可以再次添加。`)) return;
         invokeNativeHandler('handleDetach', row);
         scheduleHostRender(0);
+    }
+    if (action === 'delete' && isDeletionAllowed(prompt)) {
+        const manager = getPromptManager();
+        const prompts = manager?.serviceSettings?.prompts;
+        if (!Array.isArray(prompts) || !prompts.includes(prompt)) return;
+        if (!await confirmAction('删除条目定义', `删除“${prompt.name ?? identifier}”及其在当前预设中的位置？`)) return;
+        if (!isGroupingEnabled() || manager.serviceSettings.prompts !== prompts || !prompts.includes(prompt)) return;
+        manager.detachPrompt(prompt, manager.activeCharacter);
+        prompts.splice(prompts.indexOf(prompt), 1);
+        commit(draft => { delete draft.assignments[identifier]; });
+        saveHostServiceSettings();
+        scheduleHostRender(0);
+        rerender();
     }
 }
 
@@ -685,7 +885,7 @@ function syncBatchBar(list) {
 
 async function runBatchAction(action, list) {
     const targets = batchTargets();
-    if (!targets.length) return;
+    if (!targets.length && action !== 'all') return;
     if (action === 'enable' || action === 'disable') {
         const wanted = action === 'enable';
         let applied = 0;
@@ -718,16 +918,66 @@ async function runBatchAction(action, list) {
     void list;
 }
 
+function startGroupRange(identifier = '') {
+    view.search = '';
+    const search = document.getElementById('sgp-prompt-search');
+    if (search) search.value = '';
+    view.selecting = false;
+    view.selection.clear();
+    view.rangeStart = identifier;
+    rerender();
+}
+
+async function selectGroupRange(identifier) {
+    if (view.rangeStart === null) return;
+    if (!view.rangeStart || view.rangeStart === identifier) {
+        view.rangeStart = view.rangeStart ? '' : identifier;
+        rerender();
+        return;
+    }
+    const start = view.rangeStart;
+    const order = getPromptOrder();
+    const first = order.findIndex(entry => entry.identifier === start);
+    const last = order.findIndex(entry => entry.identifier === identifier);
+    if (first < 0 || last < 0) return;
+    const ids = order.slice(Math.min(first, last), Math.max(first, last) + 1).map(entry => entry.identifier);
+    const rawName = await promptText('按范围创建分组', `将把 ${ids.length} 个条目放入新分组。请输入分组名称。`);
+    if (view.rangeStart !== start || order !== getPromptOrder() || !isGroupingEnabled()) return;
+    const name = normalizeName(rawName);
+    if (name) {
+        createGroup(name, { promptIds: ids });
+        view.rangeStart = null;
+        rerender();
+    }
+}
+
 function bindListEvents(list, { dragEnabled, searching }) {
     list.querySelectorAll('[data-sgp-select-mode]').forEach(button => {
         button.addEventListener('click', () => {
             view.selecting = button.dataset.sgpSelectMode === 'on';
             view.selection.clear();
+            view.rangeStart = null;
             rerender();
         });
     });
+    list.querySelector('[data-sgp-range-mode]')?.addEventListener('click', () => {
+        if (view.rangeStart === null) startGroupRange();
+        else {
+            view.rangeStart = null;
+            rerender();
+        }
+    });
+    if (view.rangeStart !== null) {
+        list.querySelectorAll('li.sgp-row').forEach(row => row.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            void selectGroupRange(row.dataset.pmIdentifier);
+        }, true));
+    }
     list.querySelector('[data-sgp-lock]')?.addEventListener('click', () => {
         settings.promptDragLocked = !settings.promptDragLocked;
+        const settingsInput = document.querySelector('[data-srg-setting="promptDragLocked"]');
+        if (settingsInput) settingsInput.checked = settings.promptDragLocked;
         scheduleSave();
         rerender();
     });
@@ -785,12 +1035,6 @@ function bindListEvents(list, { dragEnabled, searching }) {
         });
     });
 
-    list.querySelectorAll('[data-sgp-toggle]').forEach(element => {
-        element.addEventListener('click', event => {
-            event.stopPropagation();
-            toggleEntry(list, element.dataset.sgpToggle);
-        });
-    });
     list.querySelectorAll('[data-sgp-menu]').forEach(element => {
         element.addEventListener('click', event => {
             event.stopPropagation();
@@ -803,10 +1047,62 @@ function bindListEvents(list, { dragEnabled, searching }) {
             void runRowAction(list, element.dataset.sgpRowId, element.dataset.sgpRowAction, element);
         });
     });
-    bindDragAndDrop(list, { dragEnabled });
+    if (dragEnabled) bindPromptDrag(list, {
+        getScrollContainer,
+        wholeRow: settings.promptMobileWholeRowDrag,
+        canDrag: () => !settings.promptDragLocked && usesCustomDrag() && !view.selecting && view.rangeStart === null && !normalizeName(view.search),
+        onDrop: (source, target, after) => {
+            if (dropPrompt(source, target, after)) rerender();
+        },
+    });
+}
+
+async function handleLibraryBatch(action, groupId) {
+    const ids = new Set(view.librarySelection);
+    if (!ids.size || !settings?.enabled || !settings.promptLibraryEnabled) return;
+    if (action === 'insert') {
+        const order = getPromptOrder();
+        const target = await chooseInsertGroup();
+        if (!target || order !== getPromptOrder() || !settings.promptLibraryEnabled) return;
+        const inserted = insertLibraryItems([...ids], target);
+        if (inserted) toast(`已插入 ${inserted} 个条目`, 'success');
+    } else if (action === 'move') {
+        commitLibrary(library => {
+            const selectedGroup = library.groups.some(group => group.id === groupId) ? groupId : null;
+            for (const item of library.items) {
+                if (ids.has(item.id)) item.groupId = selectedGroup;
+            }
+        });
+    } else if (action === 'delete') {
+        if (!await confirmAction('删除库条目', `从全局库删除选中的 ${ids.size} 个条目？`)) return;
+        if (!settings?.enabled || !settings.promptLibraryEnabled) return;
+        commitLibrary(library => { library.items = library.items.filter(item => !ids.has(item.id)); });
+    }
+    view.librarySelection.clear();
+    rerender();
 }
 
 function bindLibraryEvents(list, { searching }) {
+    list.querySelector('[data-sgp-library-batch-mode]')?.addEventListener('click', () => {
+        view.librarySelecting = !view.librarySelecting;
+        view.librarySelection.clear();
+        if (view.librarySelecting) setLibraryCollapsed(false);
+        rerender();
+    });
+    list.querySelectorAll('[data-sgp-library-select]').forEach(check => check.addEventListener('change', () => {
+        if (check.checked) view.librarySelection.add(check.dataset.sgpLibrarySelect);
+        else view.librarySelection.delete(check.dataset.sgpLibrarySelect);
+        const bar = check.closest('.sgp-library-body')?.querySelector('.sgp-library-batch');
+        if (!bar) return;
+        bar.querySelector('span').textContent = `已选 ${view.librarySelection.size} 条`;
+        bar.querySelectorAll('[data-sgp-library-batch]').forEach(button => { button.disabled = !view.librarySelection.size; });
+    }));
+    list.querySelectorAll('button[data-sgp-library-batch]').forEach(button => {
+        button.addEventListener('click', () => void handleLibraryBatch(button.dataset.sgpLibraryBatch));
+    });
+    list.querySelector('select[data-sgp-library-batch]')?.addEventListener('change', event => {
+        if (event.target.value) void handleLibraryBatch('move', event.target.value);
+    });
     list.querySelector('[data-sgp-library-tools-menu]')?.addEventListener('click', event => {
         event.stopPropagation();
         const library = event.currentTarget.closest('.sgp-library');
@@ -961,100 +1257,13 @@ function bindLibraryEvents(list, { searching }) {
     });
 }
 
-function bindDragAndDrop(list, { dragEnabled }) {
-    if (!dragEnabled) return;
-    let draggingRow = '';
-    let draggingBlock = '';
-
-    const clearDragState = () => {
-        draggingRow = '';
-        draggingBlock = '';
-        list.querySelectorAll('.sgp-dragging, .sgp-drag-over').forEach(element => element.classList.remove('sgp-dragging', 'sgp-drag-over'));
-    };
-
-    list.querySelectorAll('.sgp-row[draggable="true"]').forEach(row => {
-        row.addEventListener('dragstart', event => {
-            event.stopPropagation();
-            draggingRow = row.dataset.pmIdentifier || '';
-            draggingBlock = '';
-            row.classList.add('sgp-dragging');
-            try {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('text/plain', draggingRow);
-            } catch {
-                // Same-panel drags only need the state above.
-            }
-        });
-        row.addEventListener('dragend', clearDragState);
-    });
-
-    list.querySelectorAll('[data-sgp-drag-block][draggable="true"]').forEach(handle => {
-        handle.addEventListener('dragstart', event => {
-            event.stopPropagation();
-            draggingBlock = handle.dataset.sgpDragBlock || '';
-            draggingRow = '';
-            handle.closest('.sgp-block')?.classList.add('sgp-dragging');
-            try {
-                event.dataTransfer.effectAllowed = 'move';
-                event.dataTransfer.setData('application/x-sgp-block', draggingBlock);
-            } catch {
-                // Same-panel drags only need the state above.
-            }
-        });
-        handle.addEventListener('dragend', clearDragState);
-    });
-
-    // Dropping a row onto a group moves it into that group; dropping onto
-    // another row reorders within the target's group.
-    list.querySelectorAll('.sgp-group, .sgp-row').forEach(target => {
-        target.addEventListener('dragover', event => {
-            if (!draggingRow && !draggingBlock) return;
-            event.preventDefault();
-            event.stopPropagation();
-            list.querySelectorAll('.sgp-drag-over').forEach(element => element.classList.remove('sgp-drag-over'));
-            target.classList.add('sgp-drag-over');
-            try { event.dataTransfer.dropEffect = 'move'; } catch { /* Browser fallback. */ }
-        });
-        target.addEventListener('dragleave', event => {
-            if (!target.contains(event.relatedTarget)) target.classList.remove('sgp-drag-over');
-        });
-        target.addEventListener('drop', event => {
-            if (!draggingRow && !draggingBlock) return;
-            event.preventDefault();
-            event.stopPropagation();
-            const state = readState();
-
-            if (draggingBlock) {
-                const targetBlock = target.closest('[data-sgp-block]')?.dataset.sgpBlock || '';
-                const bounds = target.getBoundingClientRect();
-                const placeAfter = event.clientY > bounds.top + bounds.height / 2;
-                const changed = placeBlock(draggingBlock, targetBlock, placeAfter);
-                clearDragState();
-                if (changed) rerender();
-                return;
-            }
-
-            const targetRow = target.closest('.sgp-row');
-            if (targetRow && targetRow.dataset.pmIdentifier !== draggingRow) {
-                const sibling = targetRow.dataset.pmIdentifier;
-                const bounds = targetRow.getBoundingClientRect();
-                const placeAfter = event.clientY > bounds.top + bounds.height / 2;
-                const targetGroup = state.assignments[sibling] || '';
-                const order = getPromptOrder();
-                const siblingIndex = order.findIndex(entry => entry?.identifier === sibling);
-                const nextSibling = placeAfter ? order[siblingIndex + 1]?.identifier || '' : sibling;
-                assignPrompt(draggingRow, targetGroup, nextSibling);
-                clearDragState();
-                rerender();
-                return;
-            }
-
-            const groupId = target.closest('.sgp-group')?.dataset.sgpGroup || '';
-            assignPrompt(draggingRow, groupId, '');
-            clearDragState();
-            rerender();
-        });
-    });
+function dropPrompt(source, target, after) {
+    const sourceGroup = source.dataset.sgpGroup;
+    const targetGroup = target.dataset.sgpGroup;
+    const sourceId = source.dataset.pmIdentifier;
+    if (sourceGroup) return placeBlock(sourceGroup, target.dataset.sgpBlock, after);
+    if (targetGroup) return assignPrompt(sourceId, targetGroup);
+    return movePromptNextTo(sourceId, target.dataset.pmIdentifier, after, { grouped: isGroupingEnabled() });
 }
 
 export function bindGlobalRowMenuDismissal() {

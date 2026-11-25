@@ -338,6 +338,28 @@ export function assignPrompt(identifier, groupId, beforeIdentifier = '') {
     return true;
 }
 
+export function movePromptNextTo(identifier, sibling, after, { grouped }) {
+    if (!identifier || !sibling || identifier === sibling) return false;
+    const order = getPromptOrder();
+    const from = order.findIndex(entry => entry?.identifier === identifier);
+    const to = order.findIndex(entry => entry?.identifier === sibling);
+    if (from < 0 || to < 0) return false;
+    if (grouped) {
+        const state = readState();
+        const groupId = state.assignments[sibling] || '';
+        if ((state.assignments[identifier] || '') !== groupId) {
+            commit(draft => {
+                if (groupId) draft.assignments[identifier] = groupId;
+                else delete draft.assignments[identifier];
+            });
+        }
+    }
+    const [entry] = order.splice(from, 1);
+    order.splice(to - Number(to > from) + Number(after), 0, entry);
+    saveHostServiceSettings();
+    return true;
+}
+
 /** Reorders a prompt inside its own group (or among loose prompts). */
 export function movePromptWithin(identifier, delta) {
     const state = readState();

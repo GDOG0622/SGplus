@@ -9,7 +9,7 @@ const state = {
     originals: null,
     hooks: null,
     renderTimer: 0,
-    renderDepth: 0,
+    listRender: Promise.resolve(),
 };
 
 /**
@@ -207,12 +207,7 @@ export async function renderNativeList() {
     const manager = state.promptManager;
     const original = state.originals?.renderPromptManagerListItems;
     if (!manager || !original) return;
-    state.renderDepth++;
-    try {
-        await original.call(manager);
-    } finally {
-        state.renderDepth = Math.max(0, state.renderDepth - 1);
-    }
+    await original.call(manager);
 }
 
 export function makeNativeDraggable() {
@@ -253,32 +248,46 @@ export function installPatches(hooks) {
     state.originals = {
         renderPromptManagerListItems: manager.renderPromptManagerListItems.bind(manager),
         makeDraggable: manager.makeDraggable.bind(manager),
+        render: manager.render.bind(manager),
         getPromptCollection: manager.getPromptCollection.bind(manager),
         isPromptDisabledForActiveCharacter: manager.isPromptDisabledForActiveCharacter.bind(manager),
     };
 
-    manager.renderPromptManagerListItems = async function patchedRenderPromptManagerListItems(...args) {
-        if (state.renderDepth > 0 || !state.hooks?.isEnabled()) {
-            return state.originals.renderPromptManagerListItems(...args);
-        }
-        try {
-            return await state.hooks.renderList();
-        } catch (error) {
-            // Never leave the user with a broken prompt list.
-            console.error(`[${DISPLAY_NAME}] 预设条目列表渲染失败，已回退到原生列表`, error);
-            return state.originals.renderPromptManagerListItems(...args);
-        }
+    const nativeList = state.originals.renderPromptManagerListItems;
+    manager.renderPromptManagerListItems = function patchedRenderPromptManagerListItems(...args) {
+        const run = state.listRender.catch(() => {}).then(async () => {
+            try {
+                if (state.hooks?.isEnabled()) await state.hooks.renderList();
+                else await nativeList(...args);
+            } catch (error) {
+                if (!state.hooks?.isEnabled()) throw error;
+                console.error(`[${DISPLAY_NAME}] 预设条目列表渲染失败，已回退到原生列表`, error);
+                await nativeList(...args);
+            }
+            state.hooks?.afterRender?.();
+        });
+        state.listRender = run;
+        return run;
     };
 
     manager.makeDraggable = function patchedMakeDraggable(...args) {
-        if (!state.hooks?.isEnabled()) return state.originals.makeDraggable(...args);
+        if (!state.hooks?.managesDrag?.()) return state.originals.makeDraggable(...args);
         destroyNativeSortable();
+        state.hooks?.makeGroupedDraggable?.();
         return undefined;
+    };
+
+    manager.render = function patchedRender(...args) {
+        if (args[0] !== false && state.hooks?.finishQuickEdit?.()) {
+            scheduleHostRender();
+            return;
+        }
+        return state.originals.render(...args);
     };
 
     manager.getPromptCollection = function patchedGetPromptCollection(...args) {
         const collection = state.originals.getPromptCollection(...args);
-        if (!state.hooks?.isEnabled()) return collection;
+        if (!state.hooks?.isGroupingEnabled?.()) return collection;
         try {
             const entries = Array.isArray(collection?.collection) ? collection.collection : null;
             if (!entries) return collection;
@@ -296,7 +305,7 @@ export function installPatches(hooks) {
     };
 
     manager.isPromptDisabledForActiveCharacter = function patchedIsPromptDisabled(identifier) {
-        if (state.hooks?.isEnabled() && state.hooks.isSuppressed(identifier)) return true;
+        if (identifier !== 'main' && state.hooks?.isGroupingEnabled?.() && state.hooks.isSuppressed(identifier)) return true;
         return state.originals.isPromptDisabledForActiveCharacter(identifier);
     };
 
@@ -310,6 +319,7 @@ export function removePatches() {
     if (!manager || !state.patched) return;
     manager.renderPromptManagerListItems = state.originals.renderPromptManagerListItems;
     manager.makeDraggable = state.originals.makeDraggable;
+    manager.render = state.originals.render;
     manager.getPromptCollection = state.originals.getPromptCollection;
     manager.isPromptDisabledForActiveCharacter = state.originals.isPromptDisabledForActiveCharacter;
     state.patched = false;

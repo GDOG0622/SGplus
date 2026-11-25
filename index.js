@@ -14,7 +14,7 @@ import {
     setSettingsPanelFactory,
     applySmartGrouping,
 } from './resources.js';
-import { cleanupPrompts, initPrompts, refreshPromptTakeover } from './prompts/index.js';
+import { cleanupPrompts, initPrompts, promptSettingKeys, refreshPromptTakeover } from './prompts/index.js';
 import { applyPresetInterfaceCollapse, cleanupPresetInterfaceCollapse } from './preset-collapse.js';
 import { cleanupRegex, initRegex, refreshRegexTakeover } from './regex/index.js';
 import { readState } from './prompts/state.js';
@@ -46,7 +46,7 @@ function createSettingsPanel() {
                 <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
             </div>
             <div class="inline-drawer-content">
-                <p class="srg-settings-note">把 SillyTavern 的预设、模板、UI 主题和世界书下拉框变成可搜索、可折叠的分组列表，并给 Chat Completion 预设内部的条目加上分组、全局库与批量整理。只改变列表呈现与分组记录，不改写任何资源本体。</p>
+                <p class="srg-settings-note">管理预设、模板、UI 主题和世界书分组，也可在 Chat Completion 中整理条目、收藏提示词和保存开关状态。</p>
                 <div class="srg-settings-group-title">资源下拉框</div>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="enabled"><span>启用插件</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhancePresets"><span>接管全部预设 / 模板下拉框</span></label>
@@ -56,9 +56,20 @@ function createSettingsPanel() {
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="compactRows"><span>管理器使用紧凑行高</span></label>
                 <label class="srg-number-setting"><span>自动成组所需的最少条目数</span><input type="number" min="2" max="12" step="1" data-srg-setting="minGroupSize"></label>
                 <div class="srg-settings-group-title">预设条目（Chat Completion）</div>
-                <label class="checkbox_label"><input type="checkbox" data-srg-setting="collapsePresetInterface"><span>收起不常用的预设设置</span></label>
-                <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhancePromptEntries"><span>接管预设条目列表（分组、收藏、批量）</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptSnapshots"><span>保存与恢复条目开关状态</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhancePromptEntries"><span>预设条目分组与批量整理</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="collapsePresetInterface"><span>预设界面折叠</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptFavoritesEnabled"><span>当前预设的条目收藏</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptLibraryEnabled"><span>跨预设全局条目库</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptSearch"><span>搜索条目名称与内容</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptEditInMenu"><span>把条目编辑按钮收进菜单</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptQuickActions"><span>预设快速操作（开关、编辑现有条目）</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptFastSwitch"><span>切换预设快速刷新</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptScrollOptimization"><span>预设界面滚动优化</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptCodeMirror"><span>预设内容 CodeMirror 编辑器</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptAutoSaveOnEntryEdit"><span>编辑条目后自动保存预设</span></label>
+                <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptDragOptimization"><span>预设条目拖拽优化</span></label>
+                <label class="checkbox_label" title="手机可长按条目空白区域拖拽。仅开启拖拽优化时，长按左侧手柄。"><input type="checkbox" data-srg-setting="promptMobileWholeRowDrag"><span>手机长按整条拖拽</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptDragLocked"><span>锁定条目拖拽（避免误拖）</span></label>
                 <div class="srg-settings-group-title">正则列表</div>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhanceRegex"><span>接管正则列表（全局 / 角色 / 预设分组）</span></label>
@@ -85,7 +96,7 @@ function createSettingsPanel() {
             if (key === 'minGroupSize') input.value = String(settings[key]);
             refreshAllMounts();
             scheduleSave();
-            if (key === 'enabled' || key === 'enhancePromptEntries' || key === 'promptDragLocked') {
+            if (key === 'enabled' || promptSettingKeys.includes(key)) {
                 refreshPromptTakeover();
             }
             if (key === 'enabled' || key === 'collapsePresetInterface') {
@@ -172,11 +183,9 @@ async function boot() {
     applyPresetInterfaceCollapse();
     if (migrated) toast(`已迁移旧版 v1.5.5 的 ${migrated} 条手动分组记录`, 'success');
 
-    if (settings.enhancePromptEntries) {
-        void initPrompts().then(connected => {
-            if (connected) updateSettingsStatus();
-        });
-    }
+    void initPrompts().then(connected => {
+        if (connected) updateSettingsStatus();
+    });
     if (settings.enhanceRegex) void initRegex();
     console.log(`[${DISPLAY_NAME}] v${VERSION} loaded`);
 }

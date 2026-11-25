@@ -89,8 +89,8 @@ assert.doesNotMatch(hostSource, /^import \{[^}]*\} from '(?:\.\.\/){2,}/m, 'Sill
 assert.match(hostSource, /await import\(\/\* webpackIgnore: true \*\/ candidate\)/, 'host internals must be loaded dynamically so a failure can degrade');
 assert.match(hostSource, /function scriptModuleCandidates\(file\)/, 'the bridge must try several install layouts');
 assert.match(hostSource, /url\.pathname\.indexOf\(marker\)/, 'the bridge must derive the host scripts folder from its own URL');
-assert.match(hostSource, /console\.error\(`\[\$\{DISPLAY_NAME\}\] 预设条目列表渲染失败，已回退到原生列表`, error\);[\s\S]*?return state\.originals\.renderPromptManagerListItems\(\.\.\.args\);/, 'a render failure must fall back to the native prompt list');
-assert.match(hostSource, /if \(state\.renderDepth > 0 \|\| !state\.hooks\?\.isEnabled\(\)\)/, 'the takeover must be re-entrancy safe and feature gated');
+assert.match(hostSource, /console\.error\(`\[\$\{DISPLAY_NAME\}\] 预设条目列表渲染失败，已回退到原生列表`, error\);[\s\S]*?await nativeList\(\.\.\.args\);/, 'a render failure must fall back to the native prompt list');
+assert.match(hostSource, /state\.listRender\.catch\([\s\S]*?if \(state\.hooks\?\.isEnabled\(\)\) await state\.hooks\.renderList\(\);/, 'prompt list renders must run in order and be feature gated');
 assert.match(hostSource, /identifier !== 'main' && state\.hooks\.isSuppressed\(identifier\)/, 'muting a group must keep the main prompt so relative inserts still resolve');
 assert.match(hostSource, /export function removePatches\(\)/, 'every patch must be reversible');
 assert.match(hostSource, /manager\.renderPromptManagerListItems = state\.originals\.renderPromptManagerListItems;/, 'teardown must restore the original renderer');
@@ -127,11 +127,10 @@ assert.match(listSource, /const shouldEnable = liveGroup\.enabled === false;\s*s
 assert.match(listSource, /const group = findGroup\(readState\(\), groupId\);\s*setGroupCollapsed\(groupId, group\?\.collapsed === false\);/, 'collapsing must read the previous value before writing');
 // Rows keep the frequent edit/toggle controls visible; less common actions
 // expand horizontally into the name cell without changing the row height.
-assert.doesNotMatch(listSource, /data-sgp-favorite/, 'favourites were removed and must not come back');
-assert.doesNotMatch(listSource, /sgp-star/, 'the star column must not reappear in the row');
-assert.doesNotMatch(listSource, /data-sgp-mirror/, 'the favourites mirror rows must be gone');
+assert.match(listSource, /settings\.promptFavoritesEnabled \? actionButton\('favorite'/, 'the favorite action needs its own setting');
+assert.doesNotMatch(listSource, /data-sgp-mirror/, 'favorite mirrors must stay outside the sortable native rows');
 assert.match(listSource, /controls\.prepend\(actions, more\);/, 'secondary controls must be prepended without replacing native edit and toggle controls');
-assert.match(listSource, /const nativeDetach = controls\.querySelector\('\.prompt-manager-detach-action'\);/, 'the host detach control and its listener must be retained');
+assert.match(listSource, /const nativeDetach = grouped \? controls\.querySelector\('\.prompt-manager-detach-action'\) : null;/, 'the host detach control and its listener must be retained');
 assert.match(listSource, /actions\.appendChild\(nativeDetach\);/, 'native detach must move into the compact disclosure without being recreated');
 assert.match(listSource, /data-sgp-row-action="\$\{action\}"/, 'secondary row actions must use the inline ellipsis disclosure');
 assert.match(listSource, /actionButton\('copy'/, 'copying must live inside the ellipsis disclosure');
@@ -204,17 +203,17 @@ assert.match(indexSource, /if \(settings\.enhanceRegex\) void initRegex\(\);/, '
 assert.match(indexSource, /data-srg-setting="enhanceRegex"/, 'regex grouping must be exposed in the settings panel');
 
 // ------------------------------------------------------------------- lifecycle
-assert.match(promptsIndexSource, /bind\('OAI_PRESET_CHANGED_AFTER', \(\) => refreshFromHost\(\)\);/, 'switching presets must reload that preset’s groups');
+assert.match(promptsIndexSource, /bind\('OAI_PRESET_CHANGED_AFTER', \(\) => \{[\s\S]*?refreshFromHost\(\{ render: fast \}\);/, 'switching presets must reload that preset’s groups and respect the refresh setting');
 assert.match(promptsIndexSource, /bind\('OAI_PRESET_IMPORT_READY', \(\) => refreshFromHost\(\{ collapseAll: true \}\)\);/, 'an imported preset must open collapsed');
 assert.match(promptsIndexSource, /bind\('PRESET_RENAMED'/, 'a rename must migrate metadata');
 assert.match(promptsIndexSource, /bind\('PRESET_DELETED'/, 'a delete must drop metadata');
 assert.match(promptsIndexSource, /if \(!await connectHost\(\)\) return false;/, 'the extension must stay inert when host internals are unavailable');
-assert.match(indexSource, /if \(settings\.enhancePromptEntries\) \{\s*void initPrompts\(\)/, 'the prompt takeover must only connect when it is switched on');
-assert.match(promptsIndexSource, /function bindEntryEditAutoSave\(\)/, 'saving a preset after an entry edit must be opt-in wiring');
-assert.match(promptsIndexSource, /if \(!settings\?\.promptAutoSaveOnEntryEdit \|\| !isTakeoverEnabled\(\)\) return;/, 'auto-saving must respect its setting');
+assert.match(promptsIndexSource, /export function initPrompts\(\) \{\s*if \(!isPromptFeatureEnabled\(\)\) return Promise\.resolve\(false\);/, 'the prompt host should only connect when at least one feature is enabled');
+assert.match(promptsIndexSource, /function bindEntryEditActions\(\)/, 'saving a preset after an entry edit must be opt-in wiring');
+assert.match(promptsIndexSource, /if \(!settings\?\.enabled \|\| !settings\.promptAutoSaveOnEntryEdit/, 'auto-saving must respect its own setting and the master switch');
 assert.match(promptsIndexSource, /#completion_prompt_manager_popup_entry_form_save/, 'auto-saving must hook the native entry save button');
 assert.match(hostSource, /export function requestPresetSave\(\)/, 'preset saving must go through the host button the user would click');
-assert.doesNotMatch(indexSource, /promptFavoritesEnabled/, 'the favourites setting must be gone');
+assert.match(indexSource, /data-srg-setting="promptFavoritesEnabled"/, 'favorites must be independently switchable');
 assert.match(indexSource, /data-srg-setting="promptAutoSaveOnEntryEdit"/, 'the auto-save setting must be exposed in the panel');
 assert.match(indexSource, /data-srg-setting="collapsePresetInterface"/, 'preset interface collapsing must be exposed in the settings panel');
 assert.match(presetCollapseSource, /#range_block_openai/, 'the preset sampling controls must be included in the collapsible section');
