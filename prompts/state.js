@@ -1,7 +1,8 @@
-import { applyBlocks as applyBlockOrder, buildBlocks as buildBlockModel, moveBlockBy, placeBlockAt } from '../blocks.js';
+import { moveBlockBy, placeBlockAt } from '../blocks.js';
 import { normalizeName } from '../grouping.js';
 import { clone, context, DISPLAY_NAME, scheduleSave, settings, uid } from '../shared.js';
-import { getPromptById, getPromptOrder, saveHostServiceSettings } from './host.js';
+import { getOrderEntry, getPromptById, getPromptOrder, saveHostServiceSettings, scheduleHostRender } from './host.js';
+import { buildPromptBlocks, movePromptItems, serializePromptBlocks } from './group-model.js';
 
 export const PORTABLE_NAMESPACE = 'sgplus';
 export const PORTABLE_FIELD = 'promptEntries';
@@ -31,7 +32,7 @@ function extensionsRoot({ create = false } = {}) {
 
 export function createEmptyState() {
     return {
-        version: 1,
+        version: 2,
         updatedAt: 0,
         groups: [],
         assignments: {},
@@ -46,25 +47,29 @@ export function normalizePromptState(input) {
     const ids = new Set();
     output.groups = (Array.isArray(input.groups) ? input.groups : [])
         .filter(group => group && typeof group === 'object')
-        .map(group => ({
+        .map((group, index) => ({
             id: String(group.id || uid('pg')),
             name: normalizeName(group.name) || '未命名分组',
             collapsed: group.collapsed !== false,
             enabled: group.enabled !== false,
+            order: Number.isFinite(Number(group.order)) ? Number(group.order) : index,
         }))
+        .sort((left, right) => left.order - right.order)
         .filter(group => {
             if (ids.has(group.id)) return false;
             ids.add(group.id);
             return true;
-        });
+        })
+        .map(({ id, name, collapsed, enabled }) => ({ id, name, collapsed, enabled }));
 
-    const assignments = input.assignments && typeof input.assignments === 'object' && !Array.isArray(input.assignments)
-        ? input.assignments
-        : {};
-    for (const [promptId, groupId] of Object.entries(assignments)) {
-        const id = String(promptId || '');
-        if (!id || !ids.has(String(groupId))) continue;
-        output.assignments[id] = String(groupId);
+    const source = input.prompts ?? input.assignments;
+    if (source && typeof source === 'object' && !Array.isArray(source)) {
+        const assignments = new Map();
+        for (const [promptId, value] of Object.entries(source)) {
+            const groupId = String(input.prompts ? value?.groupId ?? '' : value);
+            if (promptId && ids.has(groupId)) assignments.set(promptId, groupId);
+        }
+        output.assignments = Object.fromEntries(assignments);
     }
 
     return output;
@@ -81,27 +86,7 @@ export function readCompatibleState() {
 
     const baibaiGroups = root[BAIBAI_NAMESPACE]?.presetPromptGroups;
     if (baibaiGroups && typeof baibaiGroups === 'object') {
-        const state = createEmptyState();
-        const groups = Array.isArray(baibaiGroups.groups) ? baibaiGroups.groups : [];
-        const known = new Set();
-        for (const group of groups) {
-            if (!group || typeof group !== 'object' || !group.id) continue;
-            const id = String(group.id);
-            if (known.has(id)) continue;
-            known.add(id);
-            state.groups.push({
-                id,
-                name: normalizeName(group.name) || '未命名分组',
-                collapsed: group.collapsed !== false,
-                enabled: group.enabled !== false,
-            });
-        }
-        const prompts = baibaiGroups.prompts && typeof baibaiGroups.prompts === 'object' ? baibaiGroups.prompts : {};
-        for (const [promptId, meta] of Object.entries(prompts)) {
-            const groupId = String(meta?.groupId || '');
-            if (!promptId || !known.has(groupId)) continue;
-            state.assignments[String(promptId)] = groupId;
-        }
+        const state = normalizePromptState(baibaiGroups);
         if (state.groups.length) return state;
     }
 
@@ -199,11 +184,17 @@ export function renamePreset(oldName, newName) {
 }
 
 function writeState(presetName, state) {
-    if (presetName && settings?.promptGroups) settings.promptGroups[presetName] = clone(state);
+    const payload = {
+        version: state.version,
+        updatedAt: state.updatedAt,
+        groups: state.groups.map((group, order) => ({ ...group, order })),
+        prompts: Object.fromEntries(Object.entries(state.assignments).map(([id, groupId]) => [id, { groupId }])),
+    };
+    if (presetName && settings?.promptGroups) settings.promptGroups[presetName] = clone(payload);
     const root = extensionsRoot({ create: true });
     if (root) {
         if (!root[PORTABLE_NAMESPACE] || typeof root[PORTABLE_NAMESPACE] !== 'object') root[PORTABLE_NAMESPACE] = {};
-        root[PORTABLE_NAMESPACE][PORTABLE_FIELD] = clone(state);
+        root[PORTABLE_NAMESPACE][PORTABLE_FIELD] = payload;
     }
     scheduleSave();
 }
@@ -214,16 +205,18 @@ function writeState(presetName, state) {
  */
 export function commit(mutator) {
     const presetName = getPresetName();
-    const state = readState();
+    const current = readState();
+    const state = clone(current);
     try {
-        if (mutator(state) === false) return state;
+        if (mutator(state) === false) return current;
     } catch (error) {
         console.error(`[${DISPLAY_NAME}] 预设条目分组更新失败`, error);
-        return state;
+        return current;
     }
     state.updatedAt = Date.now();
     pruneState(state);
     writeState(presetName, state);
+    cache = { presetName, state };
     return state;
 }
 
@@ -242,12 +235,19 @@ export function findGroup(state, groupId) {
     return state.groups.find(group => group.id === groupId) || null;
 }
 
-export function isSuppressed(identifier) {
-    if (!identifier) return false;
+export function getMutedPromptIds(state = readState(), order = getPromptOrder()) {
+    const muted = new Set();
+    const mutedGroups = new Set(state.groups.filter(group => !group.enabled).map(group => group.id));
+    for (const entry of order) {
+        if (entry?.identifier && mutedGroups.has(state.assignments[entry.identifier])) muted.add(entry.identifier);
+    }
+    return muted;
+}
+
+export function isPromptMuted(identifier) {
     const state = readState();
     const groupId = state.assignments[identifier];
-    if (!groupId) return false;
-    return findGroup(state, groupId)?.enabled === false;
+    return Boolean(groupId && findGroup(state, groupId)?.enabled === false && getOrderEntry(identifier));
 }
 
 /**
@@ -260,12 +260,7 @@ export function isSuppressed(identifier) {
  * @returns {{type: 'item'|'group', id: string, group?: object, members: {identifier: string, enabled: boolean}[]}[]}
  */
 export function buildBlocks(state = readState(), order = getPromptOrder()) {
-    return buildBlockModel({
-        items: order,
-        idOf: entry => entry?.identifier || '',
-        assignments: state.assignments,
-        groups: state.groups,
-    });
+    return buildPromptBlocks(state, order);
 }
 
 /**
@@ -276,7 +271,7 @@ export function buildBlocks(state = readState(), order = getPromptOrder()) {
 export function normalizeOrder(state = readState()) {
     const order = getPromptOrder();
     if (!order.length) return false;
-    return commitBlocks(buildBlocks(state, order), order);
+    return commitBlocks(buildBlocks(state, order), order, state);
 }
 
 /** Moves a whole block (a loose prompt or an entire group) by one position. */
@@ -293,69 +288,56 @@ export function placeBlock(sourceId, targetId, placeAfter = false) {
     return next ? commitBlocks(next, order) : false;
 }
 
-function commitBlocks(blocks, order) {
-    if (!applyBlockOrder(blocks, order)) return false;
-    saveHostServiceSettings();
-    return true;
+function commitBlocks(blocks, order, state = readState()) {
+    const next = serializePromptBlocks(blocks);
+    const orderChanged = next.order.length !== order.length || next.order.some((entry, index) => entry !== order[index]);
+    const groupOrderChanged = next.groups.length !== state.groups.length || next.groups.some((group, index) => group.id !== state.groups[index]?.id);
+    const assignmentsChanged = Object.keys(next.assignments).length !== Object.keys(state.assignments).length
+        || Object.entries(next.assignments).some(([id, groupId]) => state.assignments[id] !== groupId);
+
+    if (orderChanged) order.splice(0, order.length, ...next.order);
+    if (groupOrderChanged || assignmentsChanged) {
+        commit(draft => {
+            draft.groups = next.groups;
+            draft.assignments = next.assignments;
+        });
+    }
+    if (orderChanged || groupOrderChanged || assignmentsChanged) saveHostServiceSettings();
+    if (orderChanged || assignmentsChanged) scheduleHostRender();
+    return orderChanged || groupOrderChanged || assignmentsChanged;
 }
 
 /**
  * Assigns a prompt to a group and repositions it so the group stays contiguous.
  * @param {string} identifier prompt identifier
  * @param {string} groupId target group, or an empty string for "未分组"
- * @param {string} [beforeIdentifier] insert ahead of this sibling when given
  */
-export function assignPrompt(identifier, groupId, beforeIdentifier = '') {
-    if (!identifier) return false;
+export function assignPrompt(identifier, groupId) {
+    return assignPrompts([identifier], groupId);
+}
+
+export function assignPrompts(identifiers, groupId) {
     const order = getPromptOrder();
-    const fromIndex = order.findIndex(entry => entry?.identifier === identifier);
-    if (fromIndex < 0) return false;
-
-    commit(state => {
-        if (groupId && findGroup(state, groupId)) state.assignments[identifier] = groupId;
-        else delete state.assignments[identifier];
-    });
-
-    const state = readState();
-    const [entry] = order.splice(fromIndex, 1);
-    let insertAt = order.length;
-
-    if (beforeIdentifier && beforeIdentifier !== identifier) {
-        const siblingIndex = order.findIndex(item => item?.identifier === beforeIdentifier);
-        if (siblingIndex >= 0) insertAt = siblingIndex;
-    } else if (groupId) {
-        const lastMember = order.reduce((found, item, index) => (
-            state.assignments[item?.identifier] === groupId ? index : found
-        ), -1);
-        insertAt = lastMember >= 0 ? lastMember + 1 : Math.min(fromIndex, order.length);
-    } else {
-        insertAt = Math.min(fromIndex, order.length);
-    }
-
-    order.splice(insertAt, 0, entry);
-    normalizeOrder(state);
-    saveHostServiceSettings();
-    return true;
+    const blocks = buildBlocks(readState(), order);
+    return movePromptItems(blocks, identifiers, { groupId }) && commitBlocks(blocks, order);
 }
 
 export function movePromptNextTo(identifier, sibling, after, { grouped }) {
     if (!identifier || !sibling || identifier === sibling) return false;
     const order = getPromptOrder();
+    if (grouped) {
+        const state = readState();
+        const blocks = buildBlocks(state, order);
+        return movePromptItems(blocks, [identifier], { groupId: state.assignments[sibling] || '', sibling, after })
+            && commitBlocks(blocks, order, state);
+    }
     const from = order.findIndex(entry => entry?.identifier === identifier);
     const to = order.findIndex(entry => entry?.identifier === sibling);
     if (from < 0 || to < 0) return false;
-    if (grouped) {
-        const state = readState();
-        const groupId = state.assignments[sibling] || '';
-        if ((state.assignments[identifier] || '') !== groupId) {
-            commit(draft => {
-                if (groupId) draft.assignments[identifier] = groupId;
-                else delete draft.assignments[identifier];
-            });
-        }
-    }
+    const index = to - Number(to > from) + Number(after);
+    if (index === from) return false;
     const [entry] = order.splice(from, 1);
-    order.splice(to - Number(to > from) + Number(after), 0, entry);
+    order.splice(index, 0, entry);
     saveHostServiceSettings();
     return true;
 }
@@ -369,27 +351,21 @@ export function movePromptWithin(identifier, delta) {
     const localIndex = siblings.findIndex(entry => entry?.identifier === identifier);
     const target = localIndex + delta;
     if (localIndex < 0 || target < 0 || target >= siblings.length) return false;
-    const fromIndex = order.indexOf(siblings[localIndex]);
-    const toIndex = order.indexOf(siblings[target]);
-    if (fromIndex < 0 || toIndex < 0) return false;
-    const [entry] = order.splice(fromIndex, 1);
-    order.splice(toIndex, 0, entry);
-    saveHostServiceSettings();
-    return true;
+    return movePromptNextTo(identifier, siblings[target].identifier, delta > 0, { grouped: true });
 }
 
 export function createGroup(name, { promptIds = [] } = {}) {
     const label = normalizeName(name);
     if (!label) return null;
-    let created = null;
-    commit(state => {
-        created = { id: uid('pg'), name: label, collapsed: false, enabled: true };
-        state.groups.push(created);
-        for (const promptId of promptIds) {
-            if (promptId) state.assignments[promptId] = created.id;
-        }
-    });
-    if (promptIds.length) normalizeOrder();
+    const order = getPromptOrder();
+    const blocks = buildBlocks(readState(), order);
+    const created = { id: uid('pg'), name: label, collapsed: false, enabled: true };
+    const selected = new Set(promptIds);
+    const index = blocks.findIndex(block => block.members.some(entry => selected.has(entry.identifier)));
+    if (promptIds.length && index < 0) return null;
+    blocks.splice(index < 0 ? blocks.length : index, 0, { type: 'group', id: created.id, group: created, members: [] });
+    if (promptIds.length) movePromptItems(blocks, promptIds, { groupId: created.id });
+    commitBlocks(blocks, order);
     return created;
 }
 
@@ -420,6 +396,7 @@ export function deleteGroup(groupId) {
         ok = true;
         return true;
     });
+    if (ok) scheduleHostRender();
     return ok;
 }
 

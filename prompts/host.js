@@ -1,4 +1,5 @@
 import { DISPLAY_NAME } from '../shared.js';
+import { collectWithMutedGroups } from './group-generation.js';
 
 export const INJECTION_POSITION = { RELATIVE: 0, ABSOLUTE: 1 };
 
@@ -239,7 +240,8 @@ export function destroyNativeSortable() {
  * @param {object} hooks
  * @param {() => boolean} hooks.isEnabled whether the takeover should apply right now
  * @param {() => Promise<void>|void} hooks.renderList draws the grouped list
- * @param {(identifier: string) => boolean} hooks.isSuppressed whether a prompt is muted by its group
+ * @param {() => Set<string>} hooks.getMutedPromptIds identifiers muted by disabled groups
+ * @param {(identifier: string) => boolean} hooks.isPromptMuted whether the active group mutes an entry
  */
 export function installPatches(hooks) {
     const manager = state.promptManager;
@@ -286,27 +288,15 @@ export function installPatches(hooks) {
     };
 
     manager.getPromptCollection = function patchedGetPromptCollection(...args) {
-        const collection = state.originals.getPromptCollection(...args);
-        if (!state.hooks?.isGroupingEnabled?.()) return collection;
-        try {
-            const entries = Array.isArray(collection?.collection) ? collection.collection : null;
-            if (!entries) return collection;
-            for (let index = entries.length - 1; index >= 0; index--) {
-                const identifier = entries[index]?.identifier;
-                // `main` must survive so relative inserts from other extensions keep working.
-                if (identifier && identifier !== 'main' && state.hooks.isSuppressed(identifier)) {
-                    entries.splice(index, 1);
-                }
-            }
-        } catch (error) {
-            console.warn(`[${DISPLAY_NAME}] 分组静音过滤失败，本次生成使用原始条目`, error);
-        }
-        return collection;
+        const collect = () => state.originals.getPromptCollection(...args);
+        if (!state.hooks?.isGroupingEnabled?.()) return collect();
+        const mutedIds = state.hooks.getMutedPromptIds();
+        return mutedIds.size ? collectWithMutedGroups(collect, getPromptOrder(), mutedIds) : collect();
     };
 
-    manager.isPromptDisabledForActiveCharacter = function patchedIsPromptDisabled(identifier) {
-        if (identifier !== 'main' && state.hooks?.isGroupingEnabled?.() && state.hooks.isSuppressed(identifier)) return true;
-        return state.originals.isPromptDisabledForActiveCharacter(identifier);
+    manager.isPromptDisabledForActiveCharacter = function patchedIsPromptDisabled(identifier, ...args) {
+        return state.originals.isPromptDisabledForActiveCharacter(identifier, ...args)
+            || Boolean(state.hooks?.isGroupingEnabled?.() && state.hooks.isPromptMuted(identifier));
     };
 
     state.patched = true;

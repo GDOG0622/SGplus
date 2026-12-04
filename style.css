@@ -1799,8 +1799,11 @@ html.srg-popover-open body {
 }
 
 #completion_prompt_manager_list .sgp-power.muted {
+    opacity: .55;
+}
+
+#completion_prompt_manager_list .sgp-power[aria-pressed="true"] {
     color: var(--sgp-accent);
-    border-color: var(--sgp-accent);
 }
 
 #completion_prompt_manager_list .pgm-drag {

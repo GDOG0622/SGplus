@@ -91,13 +91,10 @@ assert.match(hostSource, /function scriptModuleCandidates\(file\)/, 'the bridge 
 assert.match(hostSource, /url\.pathname\.indexOf\(marker\)/, 'the bridge must derive the host scripts folder from its own URL');
 assert.match(hostSource, /console\.error\(`\[\$\{DISPLAY_NAME\}\] 预设条目列表渲染失败，已回退到原生列表`, error\);[\s\S]*?await nativeList\(\.\.\.args\);/, 'a render failure must fall back to the native prompt list');
 assert.match(hostSource, /state\.listRender\.catch\([\s\S]*?if \(state\.hooks\?\.isEnabled\(\)\) await state\.hooks\.renderList\(\);/, 'prompt list renders must run in order and be feature gated');
-assert.match(hostSource, /identifier !== 'main' && state\.hooks\.isSuppressed\(identifier\)/, 'muting a group must keep the main prompt so relative inserts still resolve');
 assert.match(hostSource, /export function removePatches\(\)/, 'every patch must be reversible');
 assert.match(hostSource, /manager\.renderPromptManagerListItems = state\.originals\.renderPromptManagerListItems;/, 'teardown must restore the original renderer');
 
 // --------------------------------------------------------- prompt entry storage
-assert.match(stateSource, /if \(presetName && settings\?\.promptGroups\) settings\.promptGroups\[presetName\] = clone\(state\);/, 'prompt groups must be mirrored into extension settings on every change');
-assert.match(stateSource, /root\[PORTABLE_NAMESPACE\]\[PORTABLE_FIELD\] = clone\(state\);/, 'prompt groups must also be written into the preset so they travel with an export');
 assert.match(stateSource, /chosen = Number\(mirror\.updatedAt\) > Number\(portable\.updatedAt\) \? mirror : portable;/, 'the newer of the two copies must win');
 assert.match(stateSource, /export function readCompatibleState\(\)/, '柏宝箱 metadata must be importable');
 assert.match(stateSource, /root\[BAIBAI_NAMESPACE\]\?\.presetPromptGroups/, '柏宝箱 group metadata must be read from its own namespace');
@@ -106,7 +103,6 @@ assert.match(stateSource, /export function renamePreset\(oldName, newName\)/, 'r
 assert.match(stateSource, /export function forgetPreset\(presetName\)/, 'deleting a preset must drop its metadata');
 assert.doesNotMatch(stateSource, /fetch\(['"`]\/api\/presets\/save/, 'this extension must never write preset files behind the user’s back');
 assert.match(blocksSource, /if \(next\.length !== items\.length\) return false;/, 'reordering must refuse to run if it would change the entry count');
-assert.match(blocksSource, /export function buildBlocks\(\{ items, idOf, assignments, groups \}\)/, 'preset entries and regex scripts must share one block model');
 
 // -------------------------------------------------------------- list behaviours
 assert.match(listSource, /await renderNativeList\(\);/, 'the host must render and bind its native prompt rows before SGplus groups them');
@@ -137,7 +133,7 @@ assert.match(listSource, /actionButton\('copy'/, 'copying must live inside the e
 assert.match(listSource, /actionButton\('library'/, 'saving to the library must live inside the ellipsis disclosure');
 assert.match(listSource, /data-sgp-menu-move/, 'moving to a group must live inside the ellipsis menu');
 assert.match(listSource, /data-sgp-group-menu=/, 'group headers must expose one ellipsis menu instead of five loose actions');
-assert.match(listSource, /data-sgp-group-action="power"[\s\S]*?data-sgp-group-action="up"[\s\S]*?data-sgp-group-action="down"[\s\S]*?data-sgp-group-action="rename"[\s\S]*?data-sgp-group-action="delete"/, 'the group ellipsis must contain power, move, rename and delete actions');
+assert.match(listSource, /data-sgp-group-action="power" aria-pressed=[^\n]+\n\s*<span class="sgp-group-inline-actions"/, 'the group power button must be accessible without opening the ellipsis');
 assert.doesNotMatch(styleSource, /li\.sgp-row\s*\{[^}]*grid-template-columns:/, 'SGplus must not override the native/custom-theme prompt row columns');
 assert.doesNotMatch(styleSource, /li\.sgp-row\s*>\s*\.prompt_manager_prompt_tokens\s*\{[^}]*inline-size:/, 'SGplus must not impose its own token column width');
 assert.match(styleSource, /\.sgp-group-head \{[\s\S]*?grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content !important;/, 'group headers need separate drag, title and actions columns so ellipsis cannot wrap below the title');

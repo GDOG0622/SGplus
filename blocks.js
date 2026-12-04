@@ -1,5 +1,5 @@
 /**
- * Shared block model for both preset entries and regex scripts.
+ * Block ordering helpers. Regex scripts also use the generic block builder.
  *
  * A group is nothing more than a contiguous run inside SillyTavern's own
  * ordered array. Its position is wherever its first member sits, so the host
