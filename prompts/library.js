@@ -1,7 +1,7 @@
 import { normalizeName } from '../grouping.js';
 import { clone, confirmAction, DISPLAY_NAME, escapeHtml, promptText, scheduleSave, settings, toast, uid } from '../shared.js';
 import { getPromptById, getPromptManager, getPromptOrder, saveHostServiceSettings, scheduleHostRender } from './host.js';
-import { assignPrompt, findGroup, normalizeOrder, readState } from './state.js';
+import { assignPrompts, readState } from './state.js';
 
 export const LIBRARY_VERSION = 1;
 const DIALOG_ID = 'sgp-library-dialog';
@@ -152,11 +152,7 @@ export function insertLibraryItems(itemIds, { groupId = '' } = {}) {
     }
     if (!created.length) return 0;
 
-    if (groupId && findGroup(readState(), groupId)) {
-        for (const identifier of created) assignPrompt(identifier, groupId, '');
-        normalizeOrder();
-    }
-    saveHostServiceSettings();
+    if (!groupId || !assignPrompts(created, groupId)) saveHostServiceSettings();
     scheduleHostRender(0);
     return created.length;
 }

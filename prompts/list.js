@@ -47,15 +47,16 @@ import {
 } from './library.js';
 import {
     assignPrompt,
+    assignPrompts,
     buildBlocks,
     createGroup,
     createEmptyState,
     deleteGroup,
     findGroup,
+    getMutedPromptIds,
     moveBlock,
     movePromptNextTo,
     movePromptWithin,
-    normalizeOrder,
     placeBlock,
     readState,
     renameGroup,
@@ -108,8 +109,13 @@ export function makeGroupedDraggable() {
             const next = row.nextElementSibling;
             const previous = row.previousElementSibling;
             $(list).sortable('cancel');
-            if (next?.matches('li.sgp-row:not(.sgp-group-member-collapsed)') && dropPrompt(row, next, false)) rerender();
-            else if (previous?.matches('li.sgp-row:not(.sgp-group-member-collapsed), li.sgp-group') && dropPrompt(row, previous, true)) rerender();
+            if (previous?.matches('li.sgp-group')) {
+                const firstMember = next?.matches('li.sgp-row:not(.sgp-group-member-collapsed)')
+                    && next.dataset.sgpGroupMember === previous.dataset.sgpGroup;
+                if (dropPrompt(row, firstMember ? next : previous, false)) rerender();
+            } else if (next?.matches('li.sgp-row:not(.sgp-group-member-collapsed)')) {
+                if (dropPrompt(row, next, false)) rerender();
+            } else if (previous?.matches('li.sgp-row:not(.sgp-group-member-collapsed)') && dropPrompt(row, previous, true)) rerender();
         },
     });
 }
@@ -140,8 +146,8 @@ function matchesSearch(identifier) {
 function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
     const group = block.group;
     const collapsed = searching ? false : group.collapsed !== false;
-    const enabledCount = block.members.filter(entry => entry.enabled !== false).length;
     const muted = group.enabled === false;
+    const enabledCount = muted ? 0 : block.members.filter(entry => entry.enabled !== false).length;
 
     return `
         <li class="sgp-block pgm-group sgp-group sgp-group-head ${collapsed ? 'collapsed' : ''} ${muted ? 'sgp-group-muted' : ''}" data-sgp-group="${escapeHtml(group.id)}" data-sgp-block="${escapeHtml(group.id)}">
@@ -150,8 +156,8 @@ function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
                 <span class="pgm-chevron">▾</span><strong class="pgm-group-name">${escapeHtml(group.name)}</strong><span class="pgm-count">${enabledCount}/${block.members.length}</span>
             </button>
             <span class="pgm-group-actions sgp-group-actions">
+                <button type="button" class="pgm-row-btn sgp-power ${muted ? 'muted' : ''}" data-sgp-group-action="power" aria-pressed="${!muted}" aria-label="分组参与生成" title="${muted ? '启用整组' : '关闭整组'}"><i class="fa-solid fa-power-off" aria-hidden="true"></i></button>
                 <span class="sgp-group-inline-actions" aria-hidden="true">
-                    <button type="button" class="pgm-row-btn sgp-power ${muted ? 'muted' : ''}" data-sgp-group-action="power" title="${muted ? '恢复整组参与生成' : '整组静音'}"><i class="fa-solid ${muted ? 'fa-volume-xmark' : 'fa-volume-high'}"></i></button>
                     <button type="button" class="pgm-row-btn" data-sgp-group-action="up" ${index <= 0 ? 'disabled' : ''} title="上移分组"><i class="fa-solid fa-arrow-up"></i></button>
                     <button type="button" class="pgm-row-btn" data-sgp-group-action="down" ${index >= total - 1 ? 'disabled' : ''} title="下移分组"><i class="fa-solid fa-arrow-down"></i></button>
                     <button type="button" class="pgm-row-btn" data-sgp-group-action="rename" title="重命名分组"><i class="fa-solid fa-pencil"></i></button>
@@ -377,9 +383,9 @@ function renderListHeader(state, counts) {
     const order = getPromptOrder();
     const locked = Boolean(settings.promptDragLocked);
     const selectedCount = view.selection.size;
-    const mutedGroups = new Set(state.groups.filter(group => group.enabled === false).map(group => group.id));
+    const mutedIds = getMutedPromptIds(state);
     const tokenTotal = order.reduce((sum, entry) => (
-        sum + (entry.enabled === false || (entry.identifier !== 'main' && mutedGroups.has(state.assignments[entry.identifier]))
+        sum + (entry?.enabled === false || !entry?.identifier || mutedIds.has(entry.identifier)
             ? 0 : Number(counts[entry.identifier]) || 0)
     ), 0);
 
@@ -619,13 +625,14 @@ function updateGroupCounters(list) {
         if (block.type !== 'group') continue;
         const counter = list.querySelector(`[data-sgp-group="${CSS.escape(block.id)}"] .pgm-count`);
         if (!counter) continue;
-        const enabled = block.members.filter(entry => entry.enabled !== false).length;
+        const enabled = block.group.enabled === false ? 0 : block.members.filter(entry => entry.enabled !== false).length;
         counter.textContent = `${enabled}/${block.members.length}`;
     }
     const hint = list.querySelector('.sgp-hint');
     if (hint) {
         const order = getPromptOrder();
-        const enabled = order.filter(entry => entry.enabled !== false).length;
+        const mutedIds = getMutedPromptIds(state);
+        const enabled = order.filter(entry => entry?.identifier && entry.enabled !== false && !mutedIds.has(entry.identifier)).length;
         hint.textContent = hint.textContent.replace(/已启用 \d+ 条/, `已启用 ${enabled} 条`);
     }
 }
@@ -652,8 +659,7 @@ function copyEntry(identifier) {
     order.splice(sourceIndex + 1, 0, { identifier: newId, enabled: sourceEntry?.enabled !== false });
 
     const groupId = readState().assignments[identifier] || '';
-    if (groupId) assignPrompt(newId, groupId, '');
-    saveHostServiceSettings();
+    if (!groupId || !movePromptNextTo(newId, identifier, true, { grouped: true })) saveHostServiceSettings();
     toast(`已复制“${source.name ?? identifier}”`, 'success');
     scheduleHostRender(0);
 }
@@ -745,7 +751,7 @@ function openRowMoveMenu(anchor, identifier) {
             const created = createGroup(name, { promptIds: [identifier] });
             if (created) toast(`已把条目移入“${created.name}”`, 'success');
         } else {
-            assignPrompt(identifier, value === '__none' ? '' : value, '');
+            assignPrompt(identifier, value === '__none' ? '' : value);
         }
         rerender();
     });
@@ -802,8 +808,8 @@ async function runGroupAction(groupId, action) {
         const shouldEnable = liveGroup.enabled === false;
         setGroupEnabled(groupId, shouldEnable);
         toast(shouldEnable ? `“${name}”已恢复参与生成` : `“${name}”已整组静音`, 'success');
-        scheduleHostRender(0);
         rerender();
+        scheduleHostRender();
         return;
     }
     if (action === 'up' || action === 'down') {
@@ -855,16 +861,15 @@ async function applySmartGrouping() {
     for (const cluster of clusters) {
         const promptIds = cluster.names.flatMap(name => byName.get(name) || []);
         if (!promptIds.length) continue;
-        const existing = state.groups.find(group => familyKey(group.name) === familyKey(cluster.label));
+        const existing = readState().groups.find(group => familyKey(group.name) === familyKey(cluster.label));
         if (existing) {
-            for (const identifier of promptIds) assignPrompt(identifier, existing.id, '');
+            assignPrompts(promptIds, existing.id);
         } else {
             createGroup(cluster.label, { promptIds });
             groups++;
         }
         moved += promptIds.length;
     }
-    normalizeOrder();
     toast(`智能整理完成：新建 ${groups} 个分组，归入 ${moved} 个条目`, 'success');
     rerender();
 }
@@ -937,10 +942,11 @@ async function selectGroupRange(identifier) {
     }
     const start = view.rangeStart;
     const order = getPromptOrder();
-    const first = order.findIndex(entry => entry.identifier === start);
-    const last = order.findIndex(entry => entry.identifier === identifier);
+    const displayed = buildBlocks(readState(), order).flatMap(block => block.members);
+    const first = displayed.findIndex(entry => entry.identifier === start);
+    const last = displayed.findIndex(entry => entry.identifier === identifier);
     if (first < 0 || last < 0) return;
-    const ids = order.slice(Math.min(first, last), Math.max(first, last) + 1).map(entry => entry.identifier);
+    const ids = displayed.slice(Math.min(first, last), Math.max(first, last) + 1).map(entry => entry.identifier);
     const rawName = await promptText('按范围创建分组', `将把 ${ids.length} 个条目放入新分组。请输入分组名称。`);
     if (view.rangeStart !== start || order !== getPromptOrder() || !isGroupingEnabled()) return;
     const name = normalizeName(rawName);
@@ -987,18 +993,19 @@ function bindListEvents(list, { dragEnabled, searching }) {
     list.querySelector('[data-sgp-batch-move]')?.addEventListener('change', async event => {
         const value = event.currentTarget.value;
         const targets = batchTargets();
+        const order = getPromptOrder();
         if (!value || !targets.length) return;
         if (value === '__new') {
             const name = normalizeName(await promptText('新建分组', '请输入分组名称：', ''));
+            if (order !== getPromptOrder() || !isGroupingEnabled()) return;
             if (!name) {
                 rerender();
                 return;
             }
             createGroup(name, { promptIds: targets });
         } else {
-            for (const identifier of targets) assignPrompt(identifier, value === '__none' ? '' : value, '');
+            assignPrompts(targets, value === '__none' ? '' : value);
         }
-        normalizeOrder();
         toast(`已移动 ${targets.length} 个条目`, 'success');
         rerender();
     });

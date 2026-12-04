@@ -31,7 +31,8 @@ import {
     commit,
     forgetPreset,
     invalidateStateCache,
-    isSuppressed,
+    getMutedPromptIds,
+    isPromptMuted,
     normalizeOrder,
     readState,
     renamePreset,
@@ -238,7 +239,8 @@ async function connectPrompts() {
         finishQuickEdit,
         afterRender: refreshSnapshots,
         renderList: () => renderGroupedList(),
-        isSuppressed: identifier => isSuppressed(identifier),
+        getMutedPromptIds,
+        isPromptMuted,
     });
     if (!installed) return false;
 

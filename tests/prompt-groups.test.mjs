@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { setContext } from '../shared.js';
-import { buildBlocks, normalizePromptState, readCompatibleState } from '../prompts/state.js';
+import { cancelScheduledSave, loadSettings, setContext } from '../shared.js';
+import { buildBlocks, getMutedPromptIds, invalidateStateCache, normalizePromptState, readCompatibleState, readState, setGroupEnabled } from '../prompts/state.js';
+import { movePromptItems, serializePromptBlocks } from '../prompts/group-model.js';
+import { collectWithMutedGroups } from '../prompts/group-generation.js';
 import { normalizeLibrary } from '../prompts/library.js';
 import { applyEntryStates, captureEntryStates, normalizeSnapshots } from '../prompts/snapshots.js';
 import { normalizeScope } from '../regex/state.js';
@@ -126,6 +128,72 @@ function withExtensions(extensions) {
     assert.equal(blocks.length, 3, 'scattered members must collapse into a single group block');
     assert.deepEqual(blocks[0].members.map(entry => entry.identifier), ['a', 'c', 'e']);
     assert.deepEqual(blocks.flatMap(block => block.members.map(entry => entry.identifier)), ['a', 'c', 'e', 'b', 'd']);
+}
+
+{
+    const state = normalizePromptState({
+        groups: [{ id: 'one' }, { id: 'two' }],
+        assignments: { a: 'one', b: 'one', d: 'two' },
+    });
+    const order = ['a', 'b', 'c', 'd', 'z'].map(identifier => ({ identifier }));
+    order[1].enabled = false;
+    const blocks = buildBlocks(state, [...order, order[1], null]);
+    assert.equal(movePromptItems(blocks, ['b', 'c'], { groupId: 'two', sibling: 'd', after: true }), true);
+    assert.equal(movePromptItems(blocks, ['a'], { sibling: 'z', after: true }), true);
+    const result = serializePromptBlocks(blocks);
+    assert.deepEqual(result.order.map(entry => entry.identifier), ['d', 'b', 'c', 'z', 'a']);
+    assert.deepEqual(result.assignments, { d: 'two', b: 'two', c: 'two' });
+    assert.equal(result.order[1], order[1], 'reordering must preserve the original native entry and its switch');
+}
+
+{
+    const legacy = { version: 1, groups: [{ id: 'one', name: '第一组' }], assignments: { main: 'one' } };
+    const extensions = { sgplus: { promptEntries: legacy } };
+    const host = { extensionSettings: {}, chatCompletionSettings: { preset_settings_openai: 'Default', extensions } };
+    setContext(host);
+    const config = loadSettings();
+    globalThis.window = { setTimeout };
+    invalidateStateCache();
+    try {
+        assert.equal(readState().assignments.main, 'one');
+        setGroupEnabled('one', false);
+        const payload = extensions.sgplus.promptEntries;
+        assert.equal(payload.version, 2);
+        assert.deepEqual(payload.prompts, { main: { groupId: 'one' } });
+        assert.deepEqual(config.promptGroups.Default, payload);
+        invalidateStateCache();
+        const order = [{ identifier: 'main', enabled: true }, { identifier: 'loose', enabled: true }];
+        assert.deepEqual([...getMutedPromptIds(readState(), order)], ['main']);
+        assert.equal(getMutedPromptIds(readState(), [order[1]]).size, 0);
+        setGroupEnabled('one', true);
+        assert.equal(getMutedPromptIds(readState(), order).size, 0);
+    } finally {
+        cancelScheduledSave();
+        delete globalThis.window;
+    }
+}
+
+{
+    const order = [
+        { identifier: 'main', enabled: true }, { identifier: 'on', enabled: true },
+        { identifier: 'off', enabled: false }, { identifier: 'missingFlag' }, { identifier: 'loose', enabled: true },
+    ];
+    const before = structuredClone(order);
+    const muted = new Set(['main', 'on', 'off', 'missingFlag']);
+    const collection = collectWithMutedGroups(() => ({
+        // The host keeps an empty main entry when disabled for relative inserts.
+        entries: order.filter(entry => entry.enabled || entry.identifier === 'main')
+            .map(entry => ({ identifier: entry.identifier, content: entry.enabled ? 'prompt text' : '' })),
+        add(...entries) { this.entries.push(...entries); },
+    }), order, muted);
+    collection.add({ identifier: 'on', content: 'reintroduced' }, { identifier: 'extension', content: 'allowed' });
+    assert.deepEqual(collection.entries, [
+        { identifier: 'main', content: '' }, { identifier: 'loose', content: 'prompt text' },
+        { identifier: 'extension', content: 'allowed' },
+    ]);
+    assert.deepEqual(order, before, 'muting a group cannot rewrite the switches saved on the individual entries');
+    assert.throws(() => collectWithMutedGroups(() => { throw new Error('host failure'); }, order, muted), /host failure/);
+    assert.deepEqual(order, before, 'the original switches must be restored on a generation failure');
 }
 
 // -------------------------------------------------------------- global library
