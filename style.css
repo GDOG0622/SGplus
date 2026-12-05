@@ -1891,8 +1891,13 @@ html.srg-popover-open body {
 }
 
 #completion_prompt_manager_list .sgp-insert-into,
-#completion_prompt_manager_list .sgp-range-start {
+#completion_prompt_manager_list .sgp-range-start,
+#completion_prompt_manager_list .sgp-range-end {
     box-shadow: inset 0 0 0 2px var(--sgp-accent);
+}
+
+#completion_prompt_manager_list .sgp-range-inside {
+    background-color: color-mix(in srgb, var(--sgp-accent) 16%, transparent);
 }
 
 #completion_prompt_manager_list .sgp-range-hint {

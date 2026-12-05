@@ -1,6 +1,6 @@
 export const MODULE_NAME = 'smart_resource_groups';
 export const DISPLAY_NAME = 'SGplus';
-export const VERSION = '3.6.1';
+export const VERSION = '3.6.2';
 
 export const ROOT_ID = 'srg-root';
 export const POPOVER_ID = 'srg-popover';
@@ -176,15 +176,15 @@ export function getHostModalDepth() {
     return hostModalDepth;
 }
 
-export async function promptText(title, message, initial = '') {
+export async function promptText(title, message, initial = '', options) {
     hostModalDepth++;
     try {
         try {
-            if (context?.Popup?.show?.input) return await context.Popup.show.input(title, message, initial);
+            if (context?.Popup?.show?.input) return await context.Popup.show.input(title, message, initial, options);
         } catch {
             // Native fallback below.
         }
-        return window.prompt(`${title}\n${message}`, initial);
+        return window.prompt(message ? `${title}\n${message}` : title, initial);
     } finally {
         hostModalDepth = Math.max(0, hostModalDepth - 1);
     }

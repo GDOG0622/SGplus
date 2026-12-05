@@ -1,4 +1,4 @@
-import { familyKey, inferGroups, normalizeName } from '../grouping.js';
+import { familyKey, normalizeName } from '../grouping.js';
 import {
     bindSearchInput,
     confirmAction,
@@ -71,7 +71,7 @@ const view = {
     search: '',
     selecting: false,
     selection: new Set(),
-    rangeStart: null,
+    groupRange: null,
     librarySelecting: false,
     librarySelection: new Set(),
 };
@@ -97,7 +97,7 @@ function usesCustomDrag() {
 
 export function makeGroupedDraggable() {
     if (!isGroupingEnabled() || usesCustomDrag() || settings.promptDragLocked
-        || view.selecting || view.rangeStart !== null || normalizeName(view.search)) return;
+        || view.selecting || view.groupRange || normalizeName(view.search)) return;
     const list = getPromptManager()?.listElement;
     const $ = globalThis.jQuery;
     if (!list || !$?.fn?.sortable) return;
@@ -125,7 +125,7 @@ export function resetView() {
     view.search = '';
     view.selecting = false;
     view.selection.clear();
-    view.rangeStart = null;
+    view.groupRange = null;
     view.librarySelecting = false;
     view.librarySelection.clear();
 }
@@ -191,7 +191,6 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     row.classList.add('sgp-row');
     row.classList.toggle('sgp-row-muted', muted);
     row.classList.toggle('sgp-row-selected', view.selection.has(identifier));
-    row.classList.toggle('sgp-range-start', view.rangeStart === identifier);
     row.classList.toggle('sgp-loose-row', !groupId);
     row.classList.toggle('sgp-group-member-collapsed', collapsed);
     row.dataset.sgpGroupMember = groupId;
@@ -211,7 +210,7 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     if (handle && managesDrag()) {
         handle.hidden = view.selecting;
         const nativeGroupDrag = grouped && !usesCustomDrag() && !settings.promptDragLocked && !normalizeName(view.search)
-            && view.rangeStart === null;
+            && !view.groupRange;
         handle.classList.toggle('ui-sortable-handle', Boolean((dragEnabled || nativeGroupDrag) && !view.selecting));
         handle.toggleAttribute('data-sgp-row-handle', Boolean(dragEnabled && !view.selecting));
     }
@@ -249,7 +248,7 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     actions.setAttribute('aria-hidden', 'true');
     actions.innerHTML = [
         grouped ? actionButton('move', 'fa-folder-tree', '移动到分组') : '',
-        grouped ? actionButton('range', 'fa-object-group', '从这里选择分组范围') : '',
+        grouped && !groupId ? actionButton('range', 'fa-folder-plus', '以此条目创建分组') : '',
         settings.promptLibraryEnabled ? actionButton('library', 'fa-database', '添加到全局库') : '',
         settings.promptFavoritesEnabled ? actionButton('favorite', favorite ? 'fa-star-half-stroke' : 'fa-star', favorite ? '取消收藏' : '收藏条目') : '',
         grouped ? actionButton('up', 'fa-arrow-up', '上移条目') : '',
@@ -399,7 +398,6 @@ function renderListHeader(state, counts) {
                     <option value="">移动到…</option>
                     <option value="__none">未分组</option>
                     ${state.groups.map(group => `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join('')}
-                    <option value="__new">＋ 新建分组…</option>
                 </select>
                 <button type="button" class="pgm-btn" data-sgp-batch="all">全选</button>
                 <button type="button" class="pgm-btn" data-sgp-select-mode="off">完成</button>
@@ -411,13 +409,13 @@ function renderListHeader(state, counts) {
         <li class="${getPrefix()}prompt_manager_list_head sgp-list-head">
             <span class="sgp-token-total">预设总 Token: ${tokenTotal || '计算中'}</span>
             <span class="sgp-list-head-actions">
-                <button type="button" class="menu_button fa-solid ${view.selecting ? 'fa-xmark' : 'fa-folder-plus'}" data-sgp-select-mode="${view.selecting ? 'off' : 'on'}" title="${view.selecting ? '取消分组选择' : '创建预设分组'}"></button>
-                <button type="button" class="menu_button fa-solid ${view.rangeStart === null ? 'fa-object-group' : 'fa-xmark'}" data-sgp-range-mode title="${view.rangeStart === null ? '按范围创建分组' : '取消范围选择'}" aria-label="${view.rangeStart === null ? '按范围创建分组' : '取消范围选择'}"></button>
+                <button type="button" class="menu_button fa-solid ${view.groupRange ? 'fa-xmark' : 'fa-folder-plus'}" data-sgp-range-mode title="${view.groupRange ? '取消分组选择' : '创建预设分组'}" aria-label="${view.groupRange ? '取消分组选择' : '创建预设分组'}"></button>
+                ${view.groupRange ? '' : `<button type="button" class="menu_button fa-solid ${view.selecting ? 'fa-xmark' : 'fa-list-check'}" data-sgp-select-mode="${view.selecting ? 'off' : 'on'}" title="${view.selecting ? '取消批量操作' : '批量操作'}" aria-label="${view.selecting ? '取消批量操作' : '批量操作'}"></button>`}
                 <button type="button" class="menu_button fa-solid ${locked ? 'fa-lock' : 'fa-lock-open'} sgp-lock ${locked ? 'active' : ''}" data-sgp-lock title="${locked ? '解锁预设拖拽' : '锁定预设拖拽'}"></button>
             </span>
         </li>
         ${batchBar ? `<li class="sgp-block sgp-batch-block">${batchBar}</li>` : ''}
-        ${view.rangeStart === null ? '' : `<li class="sgp-range-hint">${view.rangeStart ? '选择分组的最后一条' : '选择分组的第一条'}</li>`}
+        ${view.groupRange ? '<li class="sgp-range-hint" aria-live="polite"></li>' : ''}
     `;
 }
 
@@ -438,6 +436,7 @@ function syncSearch(list) {
         search.setAttribute('aria-label', search.placeholder);
         bindSearchInput(search, ({ value }) => {
             if (!search.isConnected || !settings?.promptSearch) return;
+            if (normalizeName(value)) view.groupRange = null;
             view.search = value;
             cancelPromptDrag();
             rerender();
@@ -482,13 +481,13 @@ export async function renderGroupedList() {
     if (!grouped) {
         view.selecting = false;
         view.selection.clear();
-        view.rangeStart = null;
+        view.groupRange = null;
     }
     if (!settings.promptSearch) view.search = '';
     const state = grouped ? readState() : createEmptyState();
     const counts = getTokenCounts();
     const searching = Boolean(normalizeName(view.search));
-    const dragEnabled = !searching && !view.selecting && view.rangeStart === null && !settings.promptDragLocked && usesCustomDrag();
+    const dragEnabled = !searching && !view.selecting && !view.groupRange && !settings.promptDragLocked && usesCustomDrag();
     const blocks = buildBlocks(state, getPromptOrder());
 
     const scroller = getScrollContainer();
@@ -557,6 +556,10 @@ export async function renderGroupedList() {
     bindListEvents(list, { dragEnabled, searching });
     if (scroller && previousScrollTop) {
         scroller.scrollTop = Math.min(previousScrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+    }
+    if (view.groupRange?.reveal) {
+        rowFor(list, view.groupRange.reveal)?.scrollIntoView?.({ block: 'nearest' });
+        view.groupRange.reveal = null;
     }
 }
 
@@ -713,7 +716,6 @@ function openRowMoveMenu(anchor, identifier) {
 
     const options = ['<option value="__none"' + (groupId ? '' : ' selected') + '>未分组</option>']
         .concat(state.groups.map(group => `<option value="${escapeHtml(group.id)}" ${group.id === groupId ? 'selected' : ''}>${escapeHtml(group.name)}</option>`))
-        .concat(['<option value="__new">＋ 新建分组…</option>'])
         .join('');
 
     const menu = document.createElement('div');
@@ -737,22 +739,10 @@ function openRowMoveMenu(anchor, identifier) {
     menu.style.left = `${Math.max(gap, left)}px`;
     menu.style.top = `${top}px`;
 
-    const list = getPromptManager()?.listElement;
-    menu.querySelector('[data-sgp-menu-move]')?.addEventListener('change', async event => {
+    menu.querySelector('[data-sgp-menu-move]')?.addEventListener('change', event => {
         const value = event.currentTarget.value;
         closeRowMenu();
-        if (value === '__new') {
-            const name = normalizeName(await promptText('新建分组', '请输入分组名称：', ''));
-            if (!name) return;
-            if (state.groups.some(group => familyKey(group.name) === familyKey(name))) {
-                toast('已有同名分组', 'warning');
-                return;
-            }
-            const created = createGroup(name, { promptIds: [identifier] });
-            if (created) toast(`已把条目移入“${created.name}”`, 'success');
-        } else {
-            assignPrompt(identifier, value === '__none' ? '' : value);
-        }
+        assignPrompt(identifier, value === '__none' ? '' : value);
         rerender();
     });
 }
@@ -835,45 +825,6 @@ async function runGroupAction(groupId, action) {
     }
 }
 
-async function applySmartGrouping() {
-    const state = readState();
-    const order = getPromptOrder();
-    const assigned = new Set(Object.keys(state.assignments));
-    const candidates = order
-        .map(entry => entry?.identifier)
-        .filter(identifier => identifier && !assigned.has(identifier));
-
-    const byName = new Map();
-    for (const identifier of candidates) {
-        const name = promptLabel(identifier);
-        if (!byName.has(name)) byName.set(name, []);
-        byName.get(name).push(identifier);
-    }
-
-    const clusters = inferGroups([...byName.keys()], { minGroupSize: settings.minGroupSize });
-    if (!clusters.length) {
-        toast('没有找到可自动成组的条目名称模式', 'info');
-        return;
-    }
-
-    let groups = 0;
-    let moved = 0;
-    for (const cluster of clusters) {
-        const promptIds = cluster.names.flatMap(name => byName.get(name) || []);
-        if (!promptIds.length) continue;
-        const existing = readState().groups.find(group => familyKey(group.name) === familyKey(cluster.label));
-        if (existing) {
-            assignPrompts(promptIds, existing.id);
-        } else {
-            createGroup(cluster.label, { promptIds });
-            groups++;
-        }
-        moved += promptIds.length;
-    }
-    toast(`智能整理完成：新建 ${groups} 个分组，归入 ${moved} 个条目`, 'success');
-    rerender();
-}
-
 function batchTargets() {
     return [...view.selection].filter(identifier => getOrderEntry(identifier));
 }
@@ -923,38 +874,80 @@ async function runBatchAction(action, list) {
     void list;
 }
 
-function startGroupRange(identifier = '') {
+function getGroupRangeOrder() {
+    return buildBlocks().flatMap(block => block.members)
+        .map(entry => entry.identifier).filter(identifier => getPromptById(identifier));
+}
+
+function getGroupRangeIds(range, order, end = range.end || range.hover) {
+    const startIndex = order.indexOf(range.start);
+    const endIndex = order.indexOf(end);
+    if (startIndex < 0 || endIndex < 0) return [];
+    return order.slice(Math.min(startIndex, endIndex), Math.max(startIndex, endIndex) + 1);
+}
+
+function paintGroupRange(list, range) {
+    const ids = new Set(getGroupRangeIds(range, range.order));
+    for (const row of list.querySelectorAll('li.sgp-row')) {
+        const identifier = row.dataset.pmIdentifier;
+        row.classList.toggle('sgp-range-inside', ids.has(identifier));
+        row.classList.toggle('sgp-range-start', identifier === range.start);
+        row.classList.toggle('sgp-range-end', Boolean(range.start) && identifier === (range.end || range.hover));
+    }
+    const hint = list.querySelector('.sgp-range-hint');
+    if (hint) hint.textContent = range.start ? '请选择分组的结束条目' : '请选择分组的起始条目';
+}
+
+function startGroupRange(identifier = null) {
+    const order = getGroupRangeOrder();
+    if (!order.length) {
+        toast('没有可用于分组的预设条目', 'warning');
+        return;
+    }
+    if (identifier && (!order.includes(identifier) || readState().assignments[identifier])) return;
+    const reveal = view.search ? identifier : null;
     view.search = '';
     const search = document.getElementById('sgp-prompt-search');
     if (search) search.value = '';
+    cancelPromptDrag();
     view.selecting = false;
     view.selection.clear();
-    view.rangeStart = identifier;
+    view.groupRange = { start: identifier, end: null, hover: identifier, order, reveal };
     rerender();
 }
 
-async function selectGroupRange(identifier) {
-    if (view.rangeStart === null) return;
-    if (!view.rangeStart || view.rangeStart === identifier) {
-        view.rangeStart = view.rangeStart ? '' : identifier;
+async function selectGroupRange(list, identifier) {
+    const range = view.groupRange;
+    if (!range || range.end) return;
+    if (!range.start || range.start === identifier) {
+        range.start = range.start ? null : identifier;
+        range.hover = range.start;
+        paintGroupRange(list, range);
+        return;
+    }
+    range.end = identifier;
+    paintGroupRange(list, range);
+    const order = getPromptOrder();
+    const ids = getGroupRangeIds(range, range.order);
+    const rawName = await promptText('预设分组名称', '', '', { okButton: '创建分组', cancelButton: '取消' });
+    if (view.groupRange !== range || order !== getPromptOrder() || !isGroupingEnabled()) return;
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    if (!name) {
+        if (typeof rawName === 'string') toast('分组名称不能为空', 'warning');
+        range.end = null;
+        paintGroupRange(list, range);
+        return;
+    }
+    const currentIds = getGroupRangeIds(range, getGroupRangeOrder());
+    if (!ids.length || currentIds.length !== ids.length || ids.some((id, index) => id !== currentIds[index])) {
+        toast('条目顺序已变化，请重新选择分组范围', 'warning');
+        view.groupRange = null;
         rerender();
         return;
     }
-    const start = view.rangeStart;
-    const order = getPromptOrder();
-    const displayed = buildBlocks(readState(), order).flatMap(block => block.members);
-    const first = displayed.findIndex(entry => entry.identifier === start);
-    const last = displayed.findIndex(entry => entry.identifier === identifier);
-    if (first < 0 || last < 0) return;
-    const ids = displayed.slice(Math.min(first, last), Math.max(first, last) + 1).map(entry => entry.identifier);
-    const rawName = await promptText('按范围创建分组', `将把 ${ids.length} 个条目放入新分组。请输入分组名称。`);
-    if (view.rangeStart !== start || order !== getPromptOrder() || !isGroupingEnabled()) return;
-    const name = normalizeName(rawName);
-    if (name) {
-        createGroup(name, { promptIds: ids });
-        view.rangeStart = null;
-        rerender();
-    }
+    createGroup(name, ids);
+    view.groupRange = null;
+    rerender();
 }
 
 function bindListEvents(list, { dragEnabled, searching }) {
@@ -962,23 +955,35 @@ function bindListEvents(list, { dragEnabled, searching }) {
         button.addEventListener('click', () => {
             view.selecting = button.dataset.sgpSelectMode === 'on';
             view.selection.clear();
-            view.rangeStart = null;
+            view.groupRange = null;
             rerender();
         });
     });
     list.querySelector('[data-sgp-range-mode]')?.addEventListener('click', () => {
-        if (view.rangeStart === null) startGroupRange();
+        if (!view.groupRange) startGroupRange();
         else {
-            view.rangeStart = null;
+            view.groupRange = null;
             rerender();
         }
     });
-    if (view.rangeStart !== null) {
-        list.querySelectorAll('li.sgp-row').forEach(row => row.addEventListener('click', event => {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            void selectGroupRange(row.dataset.pmIdentifier);
-        }, true));
+    const range = view.groupRange;
+    if (range) {
+        range.order = getGroupRangeOrder();
+        paintGroupRange(list, range);
+        for (const row of list.querySelectorAll('li.sgp-row')) {
+            const identifier = row.dataset.pmIdentifier;
+            row.addEventListener('click', event => {
+                if (view.groupRange !== range) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                void selectGroupRange(list, identifier);
+            }, true);
+            row.addEventListener('mouseenter', () => {
+                if (view.groupRange !== range || !range.start || range.end || range.hover === identifier) return;
+                range.hover = identifier;
+                paintGroupRange(list, range);
+            });
+        }
     }
     list.querySelector('[data-sgp-lock]')?.addEventListener('click', () => {
         settings.promptDragLocked = !settings.promptDragLocked;
@@ -990,22 +995,11 @@ function bindListEvents(list, { dragEnabled, searching }) {
     list.querySelectorAll('[data-sgp-batch]').forEach(button => {
         button.addEventListener('click', () => void runBatchAction(button.dataset.sgpBatch, list));
     });
-    list.querySelector('[data-sgp-batch-move]')?.addEventListener('change', async event => {
+    list.querySelector('[data-sgp-batch-move]')?.addEventListener('change', event => {
         const value = event.currentTarget.value;
         const targets = batchTargets();
-        const order = getPromptOrder();
         if (!value || !targets.length) return;
-        if (value === '__new') {
-            const name = normalizeName(await promptText('新建分组', '请输入分组名称：', ''));
-            if (order !== getPromptOrder() || !isGroupingEnabled()) return;
-            if (!name) {
-                rerender();
-                return;
-            }
-            createGroup(name, { promptIds: targets });
-        } else {
-            assignPrompts(targets, value === '__none' ? '' : value);
-        }
+        assignPrompts(targets, value === '__none' ? '' : value);
         toast(`已移动 ${targets.length} 个条目`, 'success');
         rerender();
     });
@@ -1057,7 +1051,7 @@ function bindListEvents(list, { dragEnabled, searching }) {
     if (dragEnabled) bindPromptDrag(list, {
         getScrollContainer,
         wholeRow: settings.promptMobileWholeRowDrag,
-        canDrag: () => !settings.promptDragLocked && usesCustomDrag() && !view.selecting && view.rangeStart === null && !normalizeName(view.search),
+        canDrag: () => !settings.promptDragLocked && usesCustomDrag() && !view.selecting && !view.groupRange && !normalizeName(view.search),
         onDrop: (source, target, after) => {
             if (dropPrompt(source, target, after)) rerender();
         },

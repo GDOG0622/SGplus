@@ -74,7 +74,7 @@ export function normalizePromptState(input) {
         .filter(group => group && typeof group === 'object')
         .map((group, index) => ({
             id: String(group.id || uid('pg')),
-            name: normalizeName(group.name) || '未命名分组',
+            name: String(group.name ?? '').trim() || '未命名分组',
             collapsed: group.collapsed !== false,
             enabled: group.enabled !== false,
             order: Number.isFinite(Number(group.order)) ? Number(group.order) : index,
@@ -377,18 +377,23 @@ export function movePromptWithin(identifier, delta) {
     return movePromptNextTo(identifier, siblings[target].identifier, delta > 0, { grouped: true });
 }
 
-export function createGroup(name, { promptIds = [] } = {}) {
-    const label = normalizeName(name);
-    if (!label) return null;
+export function createGroup(name, promptIds) {
+    const label = typeof name === 'string' ? name.trim() : '';
+    if (!label || !promptIds.length) return null;
+    const state = readState();
     const order = getPromptOrder();
-    const blocks = buildBlocks(readState(), order);
-    const created = { id: uid('pg'), name: label, collapsed: false, enabled: true };
+    const displayed = buildBlocks(state, order).flatMap(block => block.members);
     const selected = new Set(promptIds);
-    const index = blocks.findIndex(block => block.members.some(entry => selected.has(entry.identifier)));
-    if (promptIds.length && index < 0) return null;
-    blocks.splice(index < 0 ? blocks.length : index, 0, { type: 'group', id: created.id, group: created, members: [] });
-    if (promptIds.length) movePromptItems(blocks, promptIds, { groupId: created.id });
-    commitBlocks(blocks, order);
+    if (!displayed.some(entry => selected.has(entry.identifier))) return null;
+    const created = { id: uid('pg'), name: label, collapsed: true, enabled: true };
+    const assignments = new Map(Object.entries(state.assignments));
+    for (const entry of displayed) {
+        if (selected.has(entry.identifier)) assignments.set(entry.identifier, created.id);
+    }
+    const next = { groups: [...state.groups, created], assignments: Object.fromEntries(assignments) };
+    // Retain the position of any unselected prefix of the source group.
+    const blocks = buildBlocks(next, displayed).filter(block => block.members.length);
+    commitBlocks(blocks, order, state);
     return created;
 }
 
