@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { cancelScheduledSave, loadSettings, setContext } from '../shared.js';
-import { buildBlocks, getMutedPromptIds, invalidateStateCache, normalizePromptState, readCompatibleState, readState, setGroupEnabled } from '../prompts/state.js';
+import { buildBlocks, getMutedPromptIds, invalidateStateCache, normalizePromptState, prepareImportedGroups, readState, setGroupEnabled } from '../prompts/state.js';
 import { movePromptItems, serializePromptBlocks } from '../prompts/group-model.js';
 import { collectWithMutedGroups } from '../prompts/group-generation.js';
 import { normalizeLibrary } from '../prompts/library.js';
@@ -10,6 +10,7 @@ import { applyBlocks, buildBlocks as buildBlockModel, moveBlockBy, placeBlockAt 
 
 function withExtensions(extensions) {
     setContext({ chatCompletionSettings: { preset_settings_openai: 'Default', extensions } });
+    invalidateStateCache();
 }
 
 // --------------------------------------------------------------- normalization
@@ -56,7 +57,7 @@ function withExtensions(extensions) {
             },
         },
     });
-    const state = readCompatibleState();
+    const state = readState();
     assert.ok(state, '柏宝箱 metadata must be recognised');
     assert.equal(state.groups.length, 2);
     assert.equal(state.groups[0].name, '角色设定');
@@ -72,7 +73,7 @@ function withExtensions(extensions) {
             assignments: { alpha: 1, beta: 1, gamma: 99 },
         },
     });
-    const state = readCompatibleState();
+    const state = readState();
     assert.ok(state, 'the older entryGrouping shape must still import');
     assert.equal(state.groups.length, 1);
     assert.equal(state.groups[0].name, '旧分组');
@@ -82,7 +83,60 @@ function withExtensions(extensions) {
 
 {
     withExtensions({});
-    assert.equal(readCompatibleState(), null, 'an empty preset must not invent groups');
+    assert.deepEqual(readState().groups, [], 'an empty preset must not invent groups');
+}
+
+{
+    const extensions = { unrelated: {} };
+    const savedGroups = {
+        groups: [{ id: 'saved', name: '已保存的组', collapsed: false, enabled: false }],
+        prompts: { one: { groupId: 'saved' } },
+    };
+    const current = { preset_settings_openai: '预设Ａ', extensions };
+    setContext({
+        chatCompletionSettings: current,
+        getPresetManager(apiId) {
+            assert.equal(apiId, 'openai');
+            return { getCompletionPresetByName(name) {
+                assert.equal(name, '预设Ａ', 'the preset manager must receive the exact saved name');
+                return { extensions: { baibaiToolkit: { presetPromptGroups: savedGroups } } };
+            } };
+        },
+    });
+    invalidateStateCache();
+    assert.deepEqual(readState().assignments, { one: 'saved' });
+    assert.equal(readState().groups[0].enabled, false);
+    current.extensions = { baibaiToolkit: { presetPromptGroups: {
+        groups: [{ id: 'live', name: '运行中的组' }], prompts: { two: { groupId: 'live' } },
+    } } };
+    assert.deepEqual(readState().assignments, { two: 'live' }, 'the live field wins and replacing extension data refreshes the cache');
+}
+
+{
+    const oldMirror = { updatedAt: Date.now() + 1_000, groups: [{ id: 'old', name: '当前组', collapsed: false }] };
+    const current = { preset_settings_openai: 'Default', extensions: { sgplus: { promptEntries: oldMirror } } };
+    setContext({ extensionSettings: {}, chatCompletionSettings: current });
+    const settings = loadSettings();
+    settings.promptGroups.Default = oldMirror;
+    invalidateStateCache();
+    const incoming = {
+        prompt_order: [{ character_id: 100001, order: ['a', 'b', 'c', 'd'].map(identifier => ({ identifier })) }],
+        extensions: { entryGrouping: [
+            { id: 'range', name: '范围组', startIdentifier: 'c', endIdentifier: 'a', mode: 'exclusive', collapsed: false },
+            { id: 'members', name: '成员组', memberIdentifiers: ['b', 'd', 'absent'], enabled: false },
+        ] },
+    };
+
+    prepareImportedGroups(incoming, 'Default');
+    assert.equal(readState().groups[0].collapsed, false, 'preparing an import must not collapse the current preset');
+    assert.equal(settings.promptGroups.Default, oldMirror, 'the import may still fail, so the old mirror must remain available');
+    current.extensions = incoming.extensions;
+    const imported = readState();
+    assert.deepEqual(imported.groups.map(group => [group.id, group.collapsed, group.enabled]), [
+        ['range', true, true], ['members', true, false],
+    ]);
+    assert.deepEqual(imported.assignments, { b: 'range', d: 'members' });
+    assert.deepEqual(incoming.extensions.entryGrouping[1].memberIdentifiers, ['b', 'd', 'absent']);
 }
 
 // ------------------------------------------------------------------ block model

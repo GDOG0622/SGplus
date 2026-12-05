@@ -28,13 +28,12 @@ import {
 } from './list.js';
 import { refreshSnapshots, removeSnapshots, resetSnapshots } from './snapshots.js';
 import {
-    commit,
     forgetPreset,
     invalidateStateCache,
     getMutedPromptIds,
     isPromptMuted,
     normalizeOrder,
-    readState,
+    prepareImportedGroups,
     renamePreset,
 } from './state.js';
 
@@ -58,17 +57,9 @@ export function isPromptTakeoverReady() {
     return ready && isHostConnected();
 }
 
-function refreshFromHost({ collapseAll = false, render = true } = {}) {
+function refreshFromHost({ render = true } = {}) {
     invalidateStateCache();
-    if (isGroupingEnabled()) {
-        const state = readState();
-        if (collapseAll && state.groups.length) {
-            commit(next => {
-                for (const group of next.groups) group.collapsed = true;
-            });
-        }
-        normalizeOrder();
-    }
+    if (isGroupingEnabled()) normalizeOrder();
     refreshSnapshots();
     if (render && isTakeoverEnabled()) rerender();
 }
@@ -102,10 +93,12 @@ function bindLifecycleEvents() {
     });
     bind('OAI_PRESET_CHANGED_AFTER', () => {
         const fast = Boolean(settings?.enabled && settings.promptFastSwitch);
-        refreshFromHost({ render: fast });
+        refreshFromHost({ render: fast || isGroupingEnabled() });
         if (fast && !isTakeoverEnabled()) getPromptManager()?.render(false);
     });
-    bind('OAI_PRESET_IMPORT_READY', () => refreshFromHost({ collapseAll: true }));
+    bind('OAI_PRESET_IMPORT_READY', event => {
+        if (isGroupingEnabled()) prepareImportedGroups(event?.data, event?.presetName);
+    });
     bind('PRESET_RENAMED', data => {
         if (String(data?.apiId || '') !== 'openai') return;
         renamePreset(data?.oldName, data?.newName);

@@ -1,7 +1,8 @@
 import { moveBlockBy, placeBlockAt } from '../blocks.js';
 import { normalizeName } from '../grouping.js';
 import { clone, context, DISPLAY_NAME, scheduleSave, settings, uid } from '../shared.js';
-import { getOrderEntry, getPromptById, getPromptOrder, saveHostServiceSettings, scheduleHostRender } from './host.js';
+import { getActiveCharacter, getOrderEntry, getPromptById, getPromptManager, getPromptOrder, saveHostServiceSettings, scheduleHostRender } from './host.js';
+import { convertEntryGrouping } from './group-import.js';
 import { buildPromptBlocks, movePromptItems, serializePromptBlocks } from './group-model.js';
 
 export const PORTABLE_NAMESPACE = 'sgplus';
@@ -28,6 +29,30 @@ function extensionsRoot({ create = false } = {}) {
         oai.extensions = {};
     }
     return oai.extensions;
+}
+
+function getSavedPreset() {
+    // The host lookup requires the original name, including any full-width characters.
+    const name = chatCompletionSettings()?.preset_settings_openai;
+    if (!name) return null;
+    try {
+        return context?.getPresetManager?.('openai')?.getCompletionPresetByName?.(name) ?? null;
+    } catch {
+        return null;
+    }
+}
+
+function getPresetOrder(preset) {
+    const lists = preset?.prompt_order;
+    if (!Array.isArray(lists)) return [];
+    const manager = getPromptManager();
+    const ids = [getActiveCharacter()?.id, manager?.configuration?.promptOrder?.dummyId, 100001];
+    for (const id of ids) {
+        if (id == null) continue;
+        const list = lists.find(item => String(item?.character_id) === String(id));
+        if (Array.isArray(list?.order)) return list.order;
+    }
+    return lists.length === 1 && Array.isArray(lists[0]?.order) ? lists[0].order : [];
 }
 
 export function createEmptyState() {
@@ -75,50 +100,18 @@ export function normalizePromptState(input) {
     return output;
 }
 
-/**
- * Reads grouping metadata written by 柏宝箱 (ST-BaiBai-Tools) so users keep the
- * groups they already built before switching to SGplus.
- * @returns {object|null} a normalized state, or null when nothing was found
- */
-export function readCompatibleState() {
-    const root = extensionsRoot();
-    if (!root) return null;
-
-    const baibaiGroups = root[BAIBAI_NAMESPACE]?.presetPromptGroups;
+function readCompatibleState(root, savedRoot, order) {
+    const baibaiGroups = root?.[BAIBAI_NAMESPACE]?.presetPromptGroups ?? savedRoot?.[BAIBAI_NAMESPACE]?.presetPromptGroups;
     if (baibaiGroups && typeof baibaiGroups === 'object') {
         const state = normalizePromptState(baibaiGroups);
         if (state.groups.length) return state;
     }
 
-    const legacy = root.entryGrouping;
-    if (legacy && typeof legacy === 'object') {
-        const state = createEmptyState();
-        const groups = Array.isArray(legacy.groups) ? legacy.groups : [];
-        const known = new Map();
-        for (const group of groups) {
-            if (!group) continue;
-            const name = normalizeName(typeof group === 'string' ? group : group.name);
-            if (!name) continue;
-            const id = String(group.id || uid('pg'));
-            known.set(String(group.id ?? name), id);
-            state.groups.push({ id, name, collapsed: true, enabled: true });
-        }
-        const source = legacy.assignments && typeof legacy.assignments === 'object'
-            ? legacy.assignments
-            : (legacy.prompts && typeof legacy.prompts === 'object' ? legacy.prompts : {});
-        for (const [promptId, value] of Object.entries(source)) {
-            const raw = typeof value === 'object' ? value?.groupId ?? value?.group : value;
-            const groupId = known.get(String(raw ?? ''));
-            if (!promptId || !groupId) continue;
-            state.assignments[String(promptId)] = groupId;
-        }
-        if (state.groups.length) return state;
-    }
-    return null;
+    const legacy = convertEntryGrouping(root?.entryGrouping ?? savedRoot?.entryGrouping, order);
+    return legacy ? normalizePromptState(legacy) : null;
 }
 
-function readPortableState() {
-    const root = extensionsRoot();
+function readPortableState(root) {
     const stored = root?.[PORTABLE_NAMESPACE]?.[PORTABLE_FIELD];
     return stored && typeof stored === 'object' ? stored : null;
 }
@@ -140,19 +133,26 @@ function readMirrorState(presetName) {
  */
 export function readState() {
     const presetName = getPresetName();
-    if (cache && cache.presetName === presetName) return cache.state;
+    const root = extensionsRoot();
+    if (cache && cache.presetName === presetName && cache.root === root) return cache.state;
 
-    const portable = readPortableState();
+    const livePortable = readPortableState(root);
+    const savedPreset = !livePortable ? getSavedPreset() : null;
+    const portable = livePortable || readPortableState(savedPreset?.extensions);
     const mirror = readMirrorState(presetName);
     let chosen = null;
     if (portable && mirror) {
         chosen = Number(mirror.updatedAt) > Number(portable.updatedAt) ? mirror : portable;
+    } else if (portable || mirror) {
+        chosen = portable || mirror;
     } else {
-        chosen = portable || mirror || readCompatibleState();
+        const liveOrder = getPromptOrder();
+        const order = liveOrder.length ? liveOrder : getPresetOrder(savedPreset);
+        chosen = readCompatibleState(root, savedPreset?.extensions, order);
     }
 
     const state = normalizePromptState(chosen);
-    cache = { presetName, state };
+    cache = { presetName, root, state };
     return state;
 }
 
@@ -183,19 +183,42 @@ export function renamePreset(oldName, newName) {
     scheduleSave();
 }
 
-function writeState(presetName, state) {
-    const payload = {
+function serializeState(state) {
+    return {
         version: state.version,
         updatedAt: state.updatedAt,
         groups: state.groups.map((group, order) => ({ ...group, order })),
         prompts: Object.fromEntries(Object.entries(state.assignments).map(([id, groupId]) => [id, { groupId }])),
     };
-    if (presetName && settings?.promptGroups) settings.promptGroups[presetName] = clone(payload);
-    const root = extensionsRoot({ create: true });
-    if (root) {
-        if (!root[PORTABLE_NAMESPACE] || typeof root[PORTABLE_NAMESPACE] !== 'object') root[PORTABLE_NAMESPACE] = {};
-        root[PORTABLE_NAMESPACE][PORTABLE_FIELD] = payload;
+}
+
+function writePortableState(root, payload) {
+    if (!root) return;
+    if (!root[PORTABLE_NAMESPACE] || typeof root[PORTABLE_NAMESPACE] !== 'object' || Array.isArray(root[PORTABLE_NAMESPACE])) {
+        root[PORTABLE_NAMESPACE] = {};
     }
+    root[PORTABLE_NAMESPACE][PORTABLE_FIELD] = payload;
+}
+
+/** The import event runs before the incoming preset is applied. */
+export function prepareImportedGroups(preset, presetName) {
+    const root = preset?.extensions;
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return;
+    const native = readPortableState(root);
+    const imported = native ? normalizePromptState(native) : readCompatibleState(root, null, getPresetOrder(preset));
+    if (!imported) return;
+
+    for (const group of imported.groups) group.collapsed = true;
+    // A same-name import replaces the saved preset. Its grouping wins over the old mirror.
+    const oldMirror = readMirrorState(normalizeName(presetName));
+    imported.updatedAt = Math.max(Date.now(), Number(oldMirror?.updatedAt) || 0, imported.updatedAt);
+    writePortableState(root, serializeState(imported));
+}
+
+function writeState(presetName, state) {
+    const payload = serializeState(state);
+    if (presetName && settings?.promptGroups) settings.promptGroups[presetName] = clone(payload);
+    writePortableState(extensionsRoot({ create: true }), payload);
     scheduleSave();
 }
 
@@ -213,10 +236,10 @@ export function commit(mutator) {
         console.error(`[${DISPLAY_NAME}] 预设条目分组更新失败`, error);
         return current;
     }
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), current.updatedAt + 1);
     pruneState(state);
     writeState(presetName, state);
-    cache = { presetName, state };
+    cache = { presetName, root: extensionsRoot(), state };
     return state;
 }
 

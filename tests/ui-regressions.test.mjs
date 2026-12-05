@@ -96,9 +96,6 @@ assert.match(hostSource, /manager\.renderPromptManagerListItems = state\.origina
 
 // --------------------------------------------------------- prompt entry storage
 assert.match(stateSource, /chosen = Number\(mirror\.updatedAt\) > Number\(portable\.updatedAt\) \? mirror : portable;/, 'the newer of the two copies must win');
-assert.match(stateSource, /export function readCompatibleState\(\)/, '柏宝箱 metadata must be importable');
-assert.match(stateSource, /root\[BAIBAI_NAMESPACE\]\?\.presetPromptGroups/, '柏宝箱 group metadata must be read from its own namespace');
-assert.match(stateSource, /const legacy = root\.entryGrouping;/, 'the older entryGrouping shape must be read too');
 assert.match(stateSource, /export function renamePreset\(oldName, newName\)/, 'renaming a preset must carry its groups across');
 assert.match(stateSource, /export function forgetPreset\(presetName\)/, 'deleting a preset must drop its metadata');
 assert.doesNotMatch(stateSource, /fetch\(['"`]\/api\/presets\/save/, 'this extension must never write preset files behind the user’s back');
@@ -199,8 +196,8 @@ assert.match(indexSource, /if \(settings\.enhanceRegex\) void initRegex\(\);/, '
 assert.match(indexSource, /data-srg-setting="enhanceRegex"/, 'regex grouping must be exposed in the settings panel');
 
 // ------------------------------------------------------------------- lifecycle
-assert.match(promptsIndexSource, /bind\('OAI_PRESET_CHANGED_AFTER', \(\) => \{[\s\S]*?refreshFromHost\(\{ render: fast \}\);/, 'switching presets must reload that preset’s groups and respect the refresh setting');
-assert.match(promptsIndexSource, /bind\('OAI_PRESET_IMPORT_READY', \(\) => refreshFromHost\(\{ collapseAll: true \}\)\);/, 'an imported preset must open collapsed');
+assert.match(promptsIndexSource, /bind\('OAI_PRESET_CHANGED_AFTER', \(\) => \{[\s\S]*?refreshFromHost\(\{ render: fast \|\| isGroupingEnabled\(\) \}\);/, 'grouped lists must refresh after the new preset settings are applied');
+assert.match(promptsIndexSource, /bind\('OAI_PRESET_IMPORT_READY',[\s\S]*?prepareImportedGroups\(event\?\.data, event\?\.presetName\)/, 'the import must adapt the incoming preset before it is applied');
 assert.match(promptsIndexSource, /bind\('PRESET_RENAMED'/, 'a rename must migrate metadata');
 assert.match(promptsIndexSource, /bind\('PRESET_DELETED'/, 'a delete must drop metadata');
 assert.match(promptsIndexSource, /if \(!await connectHost\(\)\) return false;/, 'the extension must stay inert when host internals are unavailable');
