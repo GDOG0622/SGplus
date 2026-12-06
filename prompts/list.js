@@ -156,6 +156,7 @@ function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
                 <span class="pgm-chevron">▾</span><strong class="pgm-group-name">${escapeHtml(group.name)}</strong><span class="pgm-count">${enabledCount}/${block.members.length}</span>
             </button>
             <span class="pgm-group-actions sgp-group-actions">
+                <button type="button" class="pgm-row-btn sgp-group-more" data-sgp-group-menu="${escapeHtml(group.id)}" title="更多分组操作" aria-label="更多分组操作" aria-expanded="false"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
                 <button type="button" class="pgm-row-btn sgp-power ${muted ? 'muted' : ''}" data-sgp-group-action="power" aria-pressed="${!muted}" aria-label="分组参与生成" title="${muted ? '启用整组' : '关闭整组'}"><i class="fa-solid fa-power-off" aria-hidden="true"></i></button>
                 <span class="sgp-group-inline-actions" aria-hidden="true">
                     <button type="button" class="pgm-row-btn" data-sgp-group-action="up" ${index <= 0 ? 'disabled' : ''} title="上移分组"><i class="fa-solid fa-arrow-up"></i></button>
@@ -163,7 +164,6 @@ function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
                     <button type="button" class="pgm-row-btn" data-sgp-group-action="rename" title="重命名分组"><i class="fa-solid fa-pencil"></i></button>
                     <button type="button" class="pgm-row-btn danger" data-sgp-group-action="delete" title="删除分组"><i class="fa-solid fa-xmark"></i></button>
                 </span>
-                <button type="button" class="pgm-row-btn sgp-group-more" data-sgp-group-menu="${escapeHtml(group.id)}" title="更多分组操作" aria-label="更多分组操作" aria-expanded="false"><i class="fa-solid fa-ellipsis"></i></button>
             </span>
         </li>
     `;
@@ -173,6 +173,26 @@ function createNodes(html) {
     const template = document.createElement('template');
     template.innerHTML = html.trim();
     return [...template.content.childNodes];
+}
+
+function labelNativeControl(control, label) {
+    control.title = label;
+    control.setAttribute('aria-label', label);
+    if (control.matches('button, a[href]')) return;
+    control.tabIndex = 0;
+    control.setAttribute('role', 'button');
+    control.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        if (!event.repeat) control.click();
+    });
+}
+
+function updateNativeToggle(toggle, enabled) {
+    toggle.classList.toggle('fa-toggle-on', enabled);
+    toggle.classList.toggle('fa-toggle-off', !enabled);
+    toggle.title = enabled ? '停用此条目' : '启用此条目';
+    toggle.setAttribute('aria-pressed', String(enabled));
 }
 
 /**
@@ -234,39 +254,46 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
             toggleEntry(row.closest('ul'), identifier);
         }, true);
     }
-    const nativeEdit = settings.promptEditInMenu ? controls.querySelector('.prompt-manager-edit-action') : null;
-    if (!grouped && !settings.promptLibraryEnabled && !settings.promptFavoritesEnabled && !nativeEdit) return row;
+    const nativeEdit = controls.querySelector('.prompt-manager-edit-action');
+    const moveEdit = settings.promptEditInMenu && nativeEdit;
+    if (!grouped && !settings.promptLibraryEnabled && !settings.promptFavoritesEnabled && !moveEdit) return row;
     const controlCell = controls.parentElement === row ? controls : controls.parentElement;
     controlCell?.classList.add('sgp-controls-cell');
     for (const child of [...controls.children]) {
         if (child.classList.length === 1 && child.classList.contains('fa-solid')) child.remove();
     }
 
-    const nativeDetach = grouped ? controls.querySelector('.prompt-manager-detach-action') : null;
-    const actionButton = (action, icon, title) => `<button type="button" class="menu_button sgp-prompt-action" data-sgp-row-action="${action}" data-sgp-row-id="${escapeHtml(identifier)}" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
+    const nativeDetach = controls.querySelector('.prompt-manager-detach-action');
+    const actionButton = (action, icon, title) => `<button type="button" class="menu_button sgp-prompt-action" data-sgp-row-action="${action}" data-sgp-row-id="${escapeHtml(identifier)}" data-sgp-label="${title}" aria-label="${title}"><i class="fa-solid ${icon}" aria-hidden="true"></i></button>`;
     const actions = document.createElement('span');
     actions.className = 'sgp-prompt-actions';
     actions.setAttribute('aria-hidden', 'true');
     actions.innerHTML = [
-        grouped ? actionButton('move', 'fa-folder-tree', '移动到分组') : '',
-        grouped && !groupId ? actionButton('range', 'fa-folder-plus', '以此条目创建分组') : '',
-        settings.promptLibraryEnabled ? actionButton('library', 'fa-database', '添加到全局库') : '',
         settings.promptFavoritesEnabled ? actionButton('favorite', favorite ? 'fa-star-half-stroke' : 'fa-star', favorite ? '取消收藏' : '收藏条目') : '',
+        grouped && !groupId ? actionButton('range', 'fa-folder-plus', '以此创建分组') : '',
+        grouped ? actionButton('move', 'fa-folder-tree', '移动到分组') : '',
+        settings.promptLibraryEnabled ? actionButton('library', 'fa-database', '加入全局库') : '',
+        grouped ? actionButton('copy', 'fa-copy', '复制条目') : '',
         grouped ? actionButton('up', 'fa-arrow-up', '上移条目') : '',
         grouped ? actionButton('down', 'fa-arrow-down', '下移条目') : '',
-        grouped ? actionButton('copy', 'fa-copy', '复制条目') : '',
-        grouped && isDeletionAllowed(prompt) ? actionButton('delete', 'fa-trash', '删除条目定义') : '',
     ].join('');
     if (nativeEdit) {
-        nativeEdit.classList.add('sgp-prompt-action');
-        nativeEdit.title = '编辑条目';
-        actions.prepend(nativeEdit);
+        labelNativeControl(nativeEdit, '编辑条目');
+        if (moveEdit) {
+            nativeEdit.classList.add('sgp-prompt-action');
+            nativeEdit.dataset.sgpLabel = '编辑条目';
+            actions.prepend(nativeEdit);
+        } else {
+            nativeEdit.classList.add('sgp-prompt-icon-button');
+        }
     }
     if (nativeDetach) {
         nativeDetach.classList.add('sgp-prompt-action', 'danger');
-        nativeDetach.title = '从预设移除';
+        nativeDetach.dataset.sgpLabel = '从预设移除';
+        labelNativeControl(nativeDetach, '从预设移除');
         actions.appendChild(nativeDetach);
     }
+    if (grouped && isDeletionAllowed(prompt)) actions.insertAdjacentHTML('beforeend', actionButton('delete', 'fa-trash', '删除条目定义'));
 
     const more = document.createElement('button');
     more.type = 'button';
@@ -275,9 +302,15 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     more.title = '更多操作';
     more.setAttribute('aria-label', more.title);
     more.setAttribute('aria-expanded', 'false');
-    more.innerHTML = '<i class="fa-solid fa-ellipsis"></i>';
-    controls.prepend(actions, more);
-    if (grouped && !nativeToggle) {
+    more.innerHTML = '<i class="fa-solid fa-ellipsis" aria-hidden="true"></i>';
+    controls.prepend(more, actions);
+    if (!moveEdit && nativeEdit) controls.appendChild(nativeEdit);
+    if (nativeToggle) {
+        nativeToggle.classList.add('sgp-prompt-icon-button');
+        labelNativeControl(nativeToggle, '条目参与生成');
+        updateNativeToggle(nativeToggle, entry.enabled !== false);
+        controls.appendChild(nativeToggle);
+    } else if (grouped) {
         const placeholder = document.createElement('span');
         placeholder.className = 'sgp-toggle-placeholder';
         placeholder.setAttribute('aria-hidden', 'true');
@@ -286,7 +319,7 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     if (favorite) {
         const star = document.createElement('button');
         star.type = 'button';
-        star.className = 'menu_button sgp-prompt-icon-button fa-solid fa-star';
+        star.className = 'menu_button sgp-prompt-icon-button sgp-favorite-shortcut fa-solid fa-star';
         star.dataset.sgpRowAction = 'favorite';
         star.dataset.sgpRowId = identifier;
         star.title = '取消收藏';
@@ -618,11 +651,7 @@ function toggleEntry(list, identifier) {
     for (const row of list.querySelectorAll(`[data-pm-identifier="${CSS.escape(identifier)}"]`)) {
         row.classList.toggle(`${prefix}prompt_manager_prompt_disabled`, entry.enabled === false);
         const toggle = row.querySelector('.prompt-manager-toggle-action');
-        if (toggle) {
-            toggle.classList.toggle('fa-toggle-on', entry.enabled !== false);
-            toggle.classList.toggle('fa-toggle-off', entry.enabled === false);
-            toggle.title = entry.enabled !== false ? '停用此条目' : '启用此条目';
-        }
+        if (toggle) updateNativeToggle(toggle, entry.enabled !== false);
     }
     refreshFavoriteRow(identifier);
     if (isGroupingEnabled()) updateGroupCounters(list);
@@ -677,7 +706,7 @@ function copyEntry(identifier) {
 function closeRowMenu() {
     document.getElementById(MENU_ID)?.remove();
     document.querySelectorAll('.sgp-row-actions-open').forEach(row => {
-        row.classList.remove('sgp-row-actions-open');
+        row.classList.remove('sgp-row-actions-open', 'sgp-row-actions-above');
         row.querySelector('[data-sgp-menu]')?.setAttribute('aria-expanded', 'false');
         row.querySelector('.sgp-prompt-actions')?.setAttribute('aria-hidden', 'true');
     });
@@ -697,9 +726,20 @@ function toggleRowActions(anchor) {
     closeRowMenu();
     closeGroupMenu();
     if (!opening || !row) return;
+    const actions = row.querySelector('.sgp-prompt-actions');
+    if (!actions) return;
     row.classList.add('sgp-row-actions-open');
     anchor.setAttribute('aria-expanded', 'true');
-    row.querySelector('.sgp-prompt-actions')?.setAttribute('aria-hidden', 'false');
+    actions.setAttribute('aria-hidden', 'false');
+
+    const drawer = getScrollContainer()?.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    const below = Math.min(drawer?.bottom ?? window.innerHeight, window.innerHeight) - rowRect.bottom - 6;
+    const above = rowRect.top - Math.max(drawer?.top ?? 0, 0) - 6;
+    actions.style.removeProperty('--sgp-menu-max-height');
+    const openAbove = actions.getBoundingClientRect().height > below && above > below;
+    row.classList.toggle('sgp-row-actions-above', openAbove);
+    actions.style.setProperty('--sgp-menu-max-height', `${Math.max(48, Math.floor(openAbove ? above : below))}px`);
 }
 
 function toggleGroupActions(anchor) {
@@ -759,7 +799,9 @@ async function runRowAction(list, identifier, action, anchor) {
     const row = rowFor(list, identifier);
     if (!prompt || !row) return;
     if (action === 'move') {
-        openRowMoveMenu(anchor, identifier);
+        const trigger = row.querySelector('[data-sgp-menu]') ?? anchor;
+        closeRowMenu();
+        openRowMoveMenu(trigger, identifier);
         return;
     }
     closeRowMenu();
@@ -1296,8 +1338,10 @@ export function bindGlobalRowMenuDismissal() {
         if (event.key !== 'Escape' || !hasOpenMenu) return;
         event.preventDefault();
         event.stopPropagation();
+        const trigger = document.querySelector('.sgp-row-actions-open [data-sgp-menu]');
         closeRowMenu();
         closeGroupMenu();
+        trigger?.focus();
     };
     document.addEventListener('pointerdown', dismiss, true);
     document.addEventListener('keydown', dismissOnEscape, true);

@@ -120,8 +120,8 @@ assert.match(listSource, /const group = findGroup\(readState\(\), groupId\);\s*s
 // Frequent controls stay visible while secondary actions use the row disclosure.
 assert.match(listSource, /settings\.promptFavoritesEnabled \? actionButton\('favorite'/, 'the favorite action needs its own setting');
 assert.doesNotMatch(listSource, /data-sgp-mirror/, 'favorite mirrors must stay outside the sortable native rows');
-assert.match(listSource, /controls\.prepend\(actions, more\);/, 'secondary controls must be prepended without replacing native edit and toggle controls');
-assert.match(listSource, /const nativeDetach = grouped \? controls\.querySelector\('\.prompt-manager-detach-action'\) : null;/, 'the host detach control and its listener must be retained');
+assert.match(listSource, /controls\.prepend\(more, actions\);\s*if \(!moveEdit && nativeEdit\) controls\.appendChild\(nativeEdit\);[\s\S]*?controls\.appendChild\(nativeToggle\);/, 'the row must read more, edit, toggle and retain native edit and toggle controls');
+assert.match(listSource, /const nativeDetach = controls\.querySelector\('\.prompt-manager-detach-action'\);/, 'the host detach control and its listener must be retained');
 assert.match(listSource, /actions\.appendChild\(nativeDetach\);/, 'native detach must move into the compact disclosure without being recreated');
 assert.match(listSource, /data-sgp-row-action="\$\{action\}"/, 'secondary row actions must use the inline ellipsis disclosure');
 assert.match(listSource, /actionButton\('copy'/, 'copying must live inside the ellipsis disclosure');
@@ -130,7 +130,7 @@ assert.match(listSource, /data-sgp-menu-move/, 'moving to a group must live insi
 assert.match(listSource, /data-sgp-group-menu=/, 'group headers must expose one ellipsis menu instead of five loose actions');
 assert.match(listSource, /data-sgp-group-action="power" aria-pressed=[^\n]+\n\s*<span class="sgp-group-inline-actions"/, 'the group power button must be accessible without opening the ellipsis');
 assert.match(styleSource, /:has\(> \.sgp-list-head\) > li:is\(\.sgp-group-head, \.sgp-row:not\(\.sgp-group-member-collapsed\)\) \{[^}]*grid-template: 'handle name actions tokens' auto \/ [^;]*minmax\(0, 1fr\)/, 'grouped rows and headers must share a control rail and give names the remaining width');
-assert.match(styleSource, /\.sgp-row-actions-open \.sgp-prompt-actions[\s\S]*?display:\s*inline-flex !important;/, 'row actions must expand inline rather than in a detached popover');
+assert.match(styleSource, /\.sgp-row-actions-open \.sgp-prompt-actions\s*\{\s*display:\s*grid !important;/, 'row actions must open in a compact grid');
 assert.match(styleSource, /min-width:\s*max-content !important;/, 'host span widths must not collapse the horizontal action strip');
 
 assert.match(listSource, /export function isTakeoverEnabled\(\)/, 'the takeover must be switchable');

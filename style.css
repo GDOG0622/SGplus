@@ -2526,13 +2526,11 @@ textarea.sgp-code-source {
 }
 
 #completion_prompt_manager_list .sgp-group-actions-open .sgp-group-inline-actions,
-#completion_prompt_manager_list .sgp-row-actions-open .sgp-prompt-actions,
 #sgp-global-library-host .sgp-library-actions-open .sgp-library-inline-actions,
 #sgp-global-library-host .sgp-library-tools-open .sgp-library-tools-actions {
     display: inline-flex !important;
 }
 
-#completion_prompt_manager_list:not(:has(> .sgp-list-head)) li.sgp-row-actions-open > .completion_prompt_manager_prompt_name,
 #sgp-global-library-host .sgp-library-actions-open .sgp-library-name,
 #sgp-global-library-host .sgp-library-tools-open > .sgp-library-head .sgp-group-toggle {
     visibility: hidden !important;
@@ -2647,9 +2645,6 @@ textarea.sgp-code-source {
     margin: 0 !important;
 }
 
-#completion_prompt_manager_list:has(> .sgp-list-head) :is(.prompt-manager-toggle-action, .sgp-toggle-placeholder) { order: 1; }
-#completion_prompt_manager_list:has(> .sgp-list-head) .sgp-more { order: 2; }
-
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .prompt_manager_prompt_tokens {
     grid-area: tokens !important;
     justify-self: end;
@@ -2664,7 +2659,7 @@ textarea.sgp-code-source {
     z-index: 9;
 }
 
-#completion_prompt_manager_list:has(> .sgp-list-head) > li :is(.sgp-prompt-actions, .sgp-group-inline-actions) {
+#completion_prompt_manager_list:has(> .sgp-list-head) > li .sgp-group-inline-actions {
     inset-inline-end: 4px !important;
     inset-block-start: calc(100% + 2px) !important;
     min-inline-size: 0 !important;
@@ -2681,6 +2676,104 @@ textarea.sgp-code-source {
     background: var(--SmartThemeBlurTintColor, Canvas);
     border: 1px solid var(--sgp-border);
     border-radius: 8px;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list > .sgp-row:has(.sgp-controls-cell) {
+    position: relative;
+    overflow: visible;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list > .sgp-row:has(.sgp-controls-cell) .prompt_manager_prompt_controls {
+    position: static !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+}
+
+#completion_prompt_manager_list .sgp-favorite-shortcut {
+    color: var(--sgp-accent);
+}
+
+#completion_prompt_manager #completion_prompt_manager_list .sgp-row .sgp-prompt-icon-button {
+    font-size: 1rem !important;
+    opacity: .9 !important;
+    filter: none !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list .sgp-row .prompt-manager-toggle-action.sgp-prompt-icon-button {
+    font-size: 1.15rem !important;
+}
+
+#completion_prompt_manager_list .sgp-prompt-icon-button:is(:hover, :focus-visible),
+#completion_prompt_manager_list .sgp-more[aria-expanded="true"] {
+    background: color-mix(in srgb, currentColor 10%, transparent) !important;
+    border-radius: 6px;
+}
+
+#completion_prompt_manager_list > .sgp-row.sgp-row-actions-open {
+    z-index: 9;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list > .sgp-row .sgp-prompt-actions {
+    inset-inline-end: 4px !important;
+    inset-block-start: calc(100% + 2px) !important;
+    inline-size: min(16rem, calc(100% - 8px)) !important;
+    min-inline-size: 0 !important;
+    min-width: 0 !important;
+    max-inline-size: calc(100% - 8px) !important;
+    max-width: calc(100% - 8px) !important;
+    height: auto !important;
+    max-block-size: var(--sgp-menu-max-height, none);
+    margin: 0 !important;
+    padding: 4px;
+    transform: none;
+    box-sizing: border-box;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    overflow: auto;
+    white-space: normal !important;
+    color: var(--SmartThemeBodyColor, CanvasText);
+    background: color-mix(in srgb, var(--SmartThemeBlurTintColor, Canvas) 84%, Canvas);
+    border: 1px solid var(--sgp-border);
+    border-radius: 8px;
+    box-shadow: 0 3px 12px #0002;
+    opacity: 1 !important;
+    filter: none !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list > .sgp-row-actions-open .sgp-prompt-actions {
+    display: grid !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list > .sgp-row-actions-above .sgp-prompt-actions {
+    inset-block-start: auto !important;
+    inset-block-end: calc(100% + 2px) !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list .sgp-prompt-actions > .sgp-prompt-action {
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    gap: 6px;
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    block-size: auto !important;
+    min-block-size: 32px !important;
+    padding: 4px 6px !important;
+    text-align: start;
+    border-radius: 5px;
+    opacity: 1 !important;
+    filter: none !important;
+}
+
+#completion_prompt_manager_list .sgp-prompt-actions > .sgp-prompt-action::after {
+    content: attr(data-sgp-label);
+    font: 500 .8rem/1.25 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+
+#completion_prompt_manager_list .sgp-prompt-actions > .sgp-prompt-action:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, currentColor 10%, transparent) !important;
 }
 
 #completion_prompt_manager_list .sgp-prompt-action.danger,
