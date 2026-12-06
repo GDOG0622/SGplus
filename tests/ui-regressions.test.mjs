@@ -111,15 +111,13 @@ assert.match(listSource, /fragment\.appendChild\(decorated\);/, 'prompt rows mus
 assert.match(listSource, /list\.replaceChildren\(fragment\);/, 'the flat fragment must atomically replace the host list');
 assert.doesNotMatch(listSource, /sgp-group-body/, 'group rows must never be nested inside a wrapper body');
 assert.match(listSource, /row\.classList\.toggle\('sgp-group-member-collapsed', collapsed\);/, 'collapse must hide flat member rows without deleting them');
-assert.match(styleSource, /@media \(max-width: 700px\)[\s\S]*?\.sgp-group-head \{[\s\S]*?writing-mode:\s*horizontal-tb;/, 'mobile group headers must resist vertical-writing custom themes');
 assert.match(listSource, /function syncBatchBar\(list\)/, 'batch controls must react to checkbox changes');
 assert.match(listSource, /control\.disabled = !hasSelection;/, 'batch buttons must become usable as soon as something is selected');
 assert.match(listSource, /syncBatchBar\(list\);/, 'the checkbox handler must refresh the batch bar');
 assert.match(listSource, /const hasOpenMenu =[\s\S]*?if \(event\.key !== 'Escape' \|\| !hasOpenMenu\) return;[\s\S]*?event\.stopPropagation\(\);/, 'Escape must close only the active inline menu, not the host drawer behind it');
 assert.match(listSource, /const shouldEnable = liveGroup\.enabled === false;\s*setGroupEnabled\(groupId, shouldEnable\);/, 'the mute toast must be decided before the live state is mutated');
 assert.match(listSource, /const group = findGroup\(readState\(\), groupId\);\s*setGroupCollapsed\(groupId, group\?\.collapsed === false\);/, 'collapsing must read the previous value before writing');
-// Rows keep the frequent edit/toggle controls visible; less common actions
-// expand horizontally into the name cell without changing the row height.
+// Frequent controls stay visible while secondary actions use the row disclosure.
 assert.match(listSource, /settings\.promptFavoritesEnabled \? actionButton\('favorite'/, 'the favorite action needs its own setting');
 assert.doesNotMatch(listSource, /data-sgp-mirror/, 'favorite mirrors must stay outside the sortable native rows');
 assert.match(listSource, /controls\.prepend\(actions, more\);/, 'secondary controls must be prepended without replacing native edit and toggle controls');
@@ -131,10 +129,7 @@ assert.match(listSource, /actionButton\('library'/, 'saving to the library must 
 assert.match(listSource, /data-sgp-menu-move/, 'moving to a group must live inside the ellipsis menu');
 assert.match(listSource, /data-sgp-group-menu=/, 'group headers must expose one ellipsis menu instead of five loose actions');
 assert.match(listSource, /data-sgp-group-action="power" aria-pressed=[^\n]+\n\s*<span class="sgp-group-inline-actions"/, 'the group power button must be accessible without opening the ellipsis');
-assert.doesNotMatch(styleSource, /li\.sgp-row\s*\{[^}]*grid-template-columns:/, 'SGplus must not override the native/custom-theme prompt row columns');
-assert.doesNotMatch(styleSource, /li\.sgp-row\s*>\s*\.prompt_manager_prompt_tokens\s*\{[^}]*inline-size:/, 'SGplus must not impose its own token column width');
-assert.match(styleSource, /\.sgp-group-head \{[\s\S]*?grid-template-columns:\s*max-content minmax\(0, 1fr\) max-content !important;/, 'group headers need separate drag, title and actions columns so ellipsis cannot wrap below the title');
-assert.match(styleSource, /\.sgp-group-head > \.sgp-group-actions \{\s*grid-column:\s*3 !important;\s*grid-row:\s*1 !important;/, 'group actions must be pinned to the first row under custom themes');
+assert.match(styleSource, /:has\(> \.sgp-list-head\) > li:is\(\.sgp-group-head, \.sgp-row:not\(\.sgp-group-member-collapsed\)\) \{[^}]*grid-template: 'handle name actions tokens' auto \/ [^;]*minmax\(0, 1fr\)/, 'grouped rows and headers must share a control rail and give names the remaining width');
 assert.match(styleSource, /\.sgp-row-actions-open \.sgp-prompt-actions[\s\S]*?display:\s*inline-flex !important;/, 'row actions must expand inline rather than in a detached popover');
 assert.match(styleSource, /min-width:\s*max-content !important;/, 'host span widths must not collapse the horizontal action strip');
 

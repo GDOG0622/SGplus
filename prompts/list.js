@@ -236,7 +236,8 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     }
     const nativeEdit = settings.promptEditInMenu ? controls.querySelector('.prompt-manager-edit-action') : null;
     if (!grouped && !settings.promptLibraryEnabled && !settings.promptFavoritesEnabled && !nativeEdit) return row;
-    controls.parentElement?.classList.add('sgp-controls-cell');
+    const controlCell = controls.parentElement === row ? controls : controls.parentElement;
+    controlCell?.classList.add('sgp-controls-cell');
     for (const child of [...controls.children]) {
         if (child.classList.length === 1 && child.classList.contains('fa-solid')) child.remove();
     }
@@ -276,6 +277,12 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     more.setAttribute('aria-expanded', 'false');
     more.innerHTML = '<i class="fa-solid fa-ellipsis"></i>';
     controls.prepend(actions, more);
+    if (grouped && !nativeToggle) {
+        const placeholder = document.createElement('span');
+        placeholder.className = 'sgp-toggle-placeholder';
+        placeholder.setAttribute('aria-hidden', 'true');
+        controls.appendChild(placeholder);
+    }
     if (favorite) {
         const star = document.createElement('button');
         star.type = 'button';

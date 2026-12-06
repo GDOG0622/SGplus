@@ -2115,53 +2115,6 @@ textarea.sgp-code-source {
 }
 
 @media (max-width: 700px) {
-    #completion_prompt_manager #completion_prompt_manager_list .sgp-group {
-        background: transparent;
-        width: 100% !important;
-        min-width: 0 !important;
-        max-width: 100% !important;
-        margin-left: 0 !important;
-        margin-right: 0 !important;
-        transform: none;
-    }
-
-    #completion_prompt_manager_list > li.sgp-group-head {
-        display: grid !important;
-        grid-template-columns: minmax(0, 1fr) max-content !important;
-        width: 100% !important;
-        min-width: 0 !important;
-        max-width: 100% !important;
-        box-sizing: border-box !important;
-        writing-mode: horizontal-tb;
-        background: transparent;
-    }
-
-    #completion_prompt_manager_list .sgp-group-toggle {
-        min-width: 0 !important;
-        width: auto !important;
-        writing-mode: horizontal-tb;
-    }
-
-    #completion_prompt_manager_list .sgp-group-actions {
-        display: flex !important;
-        flex: 0 0 auto !important;
-        width: auto !important;
-        writing-mode: horizontal-tb;
-    }
-
-    #completion_prompt_manager_list > li.sgp-group-head > .sgp-group-toggle {
-        grid-column: 1 !important;
-    }
-
-    #completion_prompt_manager_list > li.sgp-group-head > .sgp-group-actions {
-        grid-column: 2 !important;
-    }
-
-    #completion_prompt_manager_list .sgp-group-actions .reorder,
-    #completion_prompt_manager_list .sgp-block-drag {
-        display: none;
-    }
-
     #completion_prompt_manager_list .sgp-tools .pgm-btn {
         flex: 1 1 auto;
         justify-content: center;
@@ -2451,10 +2404,7 @@ textarea.sgp-code-source {
     }
 }
 
-/* Prompt Manager compact layout --------------------------------------------
-   Keep SillyTavern's row geometry: name | controls | token. Secondary actions
-   expand into the name cell, so opening a menu never adds a row or shifts the
-   token/toggle columns. */
+/* Prompt Manager compact layout -------------------------------------------- */
 #completion_prompt_manager #completion_prompt_manager_list {
     display: flex;
     flex-direction: column;
@@ -2521,49 +2471,6 @@ textarea.sgp-code-source {
     cursor: pointer;
 }
 
-#completion_prompt_manager #completion_prompt_manager_list .sgp-group {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-    gap: 6px;
-    padding: 10px 7px;
-    border: 1px solid var(--sgp-border);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--SmartThemeBlurTintColor) 45%, transparent);
-    overflow: visible;
-}
-
-#completion_prompt_manager_list .sgp-group-head {
-    display: grid !important;
-    /* Three direct children: drag handle, title toggle and actions.  Keeping
-       only two columns lets CSS grid auto-place the ellipsis on a second row
-       under narrow/custom themes. */
-    grid-template-columns: max-content minmax(0, 1fr) max-content !important;
-    grid-template-rows: minmax(28px, auto) !important;
-    grid-auto-flow: column !important;
-    align-items: center !important;
-    gap: 6px !important;
-    min-height: 0;
-    padding: 10px 7px !important;
-    background: color-mix(in srgb, var(--SmartThemeBlurTintColor) 75%, transparent);
-    touch-action: manipulation;
-}
-
-#completion_prompt_manager_list .sgp-group-head > .sgp-block-drag {
-    grid-column: 1 !important;
-    grid-row: 1 !important;
-}
-
-#completion_prompt_manager_list .sgp-group-head > .sgp-group-toggle {
-    grid-column: 2 !important;
-    grid-row: 1 !important;
-    width: 100% !important;
-}
-
-#completion_prompt_manager_list .sgp-group-head > .sgp-group-actions {
-    grid-column: 3 !important;
-    grid-row: 1 !important;
-}
-
 #completion_prompt_manager_list .sgp-library.collapsed .sgp-library-head {
     border-bottom-color: transparent;
 }
@@ -2625,8 +2532,7 @@ textarea.sgp-code-source {
     display: inline-flex !important;
 }
 
-#completion_prompt_manager_list .sgp-group-actions-open .sgp-group-toggle,
-#completion_prompt_manager_list li.sgp-row-actions-open > .completion_prompt_manager_prompt_name,
+#completion_prompt_manager_list:not(:has(> .sgp-list-head)) li.sgp-row-actions-open > .completion_prompt_manager_prompt_name,
 #sgp-global-library-host .sgp-library-actions-open .sgp-library-name,
 #sgp-global-library-host .sgp-library-tools-open > .sgp-library-head .sgp-group-toggle {
     visibility: hidden !important;
@@ -2638,6 +2544,143 @@ textarea.sgp-code-source {
     z-index: 2;
     pointer-events: auto;
     filter: none !important;
+}
+
+/* Grouped rows use the available panel width, including in narrow desktop drawers. */
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) {
+    --sgp-action-size: clamp(30px, 9cqi, 36px);
+    --sgp-token-width: clamp(28px, 9cqi, 40px);
+    container-type: inline-size;
+    gap: 4px;
+    padding-inline-start: 0;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li:is(.sgp-group-head, .sgp-row:not(.sgp-group-member-collapsed)) {
+    display: grid !important;
+    grid-template: 'handle name actions tokens' auto / 1rem minmax(0, 1fr) max-content var(--sgp-token-width) !important;
+    align-items: center !important;
+    justify-content: stretch !important;
+    column-gap: 4px !important;
+    position: relative;
+    box-sizing: border-box !important;
+    inline-size: 100% !important;
+    min-inline-size: 0 !important;
+    max-inline-size: 100% !important;
+    min-block-size: calc(var(--sgp-action-size) + 8px) !important;
+    padding: 3px 6px !important;
+    margin-inline: 0 !important;
+    writing-mode: horizontal-tb !important;
+    overflow: visible !important;
+}
+
+#completion_prompt_manager_list > li.sgp-group-head {
+    border: 1px solid var(--sgp-border);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--SmartThemeBlurTintColor) 75%, transparent);
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > :is(.sgp-block-drag, .drag-handle, .sgp-check) {
+    grid-area: handle !important;
+    position: static !important;
+    place-self: center;
+    inline-size: auto !important;
+    block-size: auto !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    transform: none !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > :is(.sgp-group-toggle, .completion_prompt_manager_prompt_name) {
+    grid-area: name !important;
+    width: auto !important;
+    min-width: 0 !important;
+    line-height: 1.25 !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .completion_prompt_manager_prompt_name {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .completion_prompt_manager_prompt_name > :is(a, span[title]) {
+    white-space: inherit !important;
+}
+
+#completion_prompt_manager_list > .sgp-group-head :is(.pgm-chevron, .pgm-count) {
+    flex-shrink: 0;
+}
+
+#completion_prompt_manager_list > .sgp-group-head .pgm-group-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > :is(.sgp-group-actions, .sgp-controls-cell) {
+    grid-area: actions !important;
+    justify-self: end;
+    inline-size: auto !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li :is(.sgp-group-actions, .prompt_manager_prompt_controls) {
+    display: inline-flex !important;
+    position: static !important;
+    align-items: center;
+    justify-content: flex-end !important;
+    gap: 2px !important;
+    inline-size: auto !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li :is(.sgp-group-actions, .prompt_manager_prompt_controls) > :is(.pgm-row-btn, .sgp-prompt-icon-button, span:not(.sgp-prompt-actions, .sgp-group-inline-actions)) {
+    display: inline-flex !important;
+    flex: 0 0 var(--sgp-action-size) !important;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--sgp-action-size) !important;
+    min-inline-size: var(--sgp-action-size) !important;
+    block-size: var(--sgp-action-size) !important;
+    min-block-size: var(--sgp-action-size) !important;
+    margin: 0 !important;
+}
+
+#completion_prompt_manager_list:has(> .sgp-list-head) :is(.prompt-manager-toggle-action, .sgp-toggle-placeholder) { order: 1; }
+#completion_prompt_manager_list:has(> .sgp-list-head) .sgp-more { order: 2; }
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .prompt_manager_prompt_tokens {
+    grid-area: tokens !important;
+    justify-self: end;
+    width: auto !important;
+    white-space: nowrap !important;
+    font-size: .8em !important;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Keep the title and switches visible when opening extra actions. */
+#completion_prompt_manager_list:has(> .sgp-list-head) > li:is(.sgp-row-actions-open, .sgp-group-actions-open) {
+    z-index: 9;
+}
+
+#completion_prompt_manager_list:has(> .sgp-list-head) > li :is(.sgp-prompt-actions, .sgp-group-inline-actions) {
+    inset-inline-end: 4px !important;
+    inset-block-start: calc(100% + 2px) !important;
+    min-inline-size: 0 !important;
+    min-width: 0 !important;
+    max-inline-size: calc(100% - 8px) !important;
+    max-width: calc(100% - 8px) !important;
+    inline-size: max-content !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 3px;
+    box-sizing: border-box;
+    flex-wrap: wrap !important;
+    transform: none;
+    background: var(--SmartThemeBlurTintColor, Canvas);
+    border: 1px solid var(--sgp-border);
+    border-radius: 8px;
 }
 
 #completion_prompt_manager_list .sgp-prompt-action.danger,
