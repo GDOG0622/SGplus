@@ -195,6 +195,16 @@ function updateNativeToggle(toggle, enabled) {
     toggle.setAttribute('aria-pressed', String(enabled));
 }
 
+function wrapPromptName(nameCell) {
+    const label = nameCell?.querySelector(':scope > a[title], :scope > span[title]:not(.fa-solid)');
+    if (!label) return nameCell;
+    const copy = document.createElement('span');
+    copy.className = 'sgp-prompt-copy';
+    nameCell.insertBefore(copy, label);
+    while (copy.nextSibling) copy.appendChild(copy.nextSibling);
+    return copy;
+}
+
 /**
  * Adds SGplus controls to the exact `<li>` created by SillyTavern. Native
  * edit/toggle/detach nodes are retained, so their event handlers and any
@@ -218,19 +228,21 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     row.draggable = Boolean(dragEnabled && !isCoarsePointer());
 
     const nameCell = row.querySelector(`.${getPrefix()}prompt_manager_prompt_name`);
-    if (muted && nameCell) {
+    const nameCopy = grouped ? wrapPromptName(nameCell) : nameCell;
+    if (muted && nameCopy) {
         const badge = document.createElement('small');
         badge.className = 'sgp-muted-badge';
         badge.title = '所属分组已静音，本条目不会参与生成';
         badge.textContent = '静音';
-        nameCell.appendChild(badge);
+        nameCopy.appendChild(badge);
     }
 
     const handle = row.querySelector('.drag-handle');
     if (handle && managesDrag()) {
-        handle.hidden = view.selecting;
+        if (grouped) handle.textContent = '⠿';
         const nativeGroupDrag = grouped && !usesCustomDrag() && !settings.promptDragLocked && !normalizeName(view.search)
             && !view.groupRange;
+        handle.hidden = view.selecting || (grouped && !nativeGroupDrag && !(dragEnabled && isCoarsePointer()));
         handle.classList.toggle('ui-sortable-handle', Boolean((dragEnabled || nativeGroupDrag) && !view.selecting));
         handle.toggleAttribute('data-sgp-row-handle', Boolean(dragEnabled && !view.selecting));
     }

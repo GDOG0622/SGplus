@@ -129,7 +129,7 @@ assert.match(listSource, /actionButton\('library'/, 'saving to the library must 
 assert.match(listSource, /data-sgp-menu-move/, 'moving to a group must live inside the ellipsis menu');
 assert.match(listSource, /data-sgp-group-menu=/, 'group headers must expose one ellipsis menu instead of five loose actions');
 assert.match(listSource, /data-sgp-group-action="power" aria-pressed=[^\n]+\n\s*<span class="sgp-group-inline-actions"/, 'the group power button must be accessible without opening the ellipsis');
-assert.match(styleSource, /:has\(> \.sgp-list-head\) > li:is\(\.sgp-group-head, \.sgp-row:not\(\.sgp-group-member-collapsed\)\) \{[^}]*grid-template: 'handle name actions tokens' auto \/ [^;]*minmax\(0, 1fr\)/, 'grouped rows and headers must share a control rail and give names the remaining width');
+assert.match(styleSource, /> li\.sgp-row:not\(\.sgp-group-member-collapsed\) \{[^}]*grid-template: 'name actions tokens' auto \/ minmax\(0, 1fr\) max-content/, 'grouped rows must give the name all width left by their controls and token count');
 assert.match(styleSource, /\.sgp-row-actions-open \.sgp-prompt-actions\s*\{\s*display:\s*grid !important;/, 'row actions must open in a compact grid');
 assert.match(styleSource, /min-width:\s*max-content !important;/, 'host span widths must not collapse the horizontal action strip');
 
