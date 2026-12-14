@@ -197,12 +197,11 @@ function updateNativeToggle(toggle, enabled) {
 
 function wrapPromptName(nameCell) {
     const label = nameCell?.querySelector(':scope > a[title], :scope > span[title]:not(.fa-solid)');
-    if (!label) return nameCell;
+    if (!label) return;
     const copy = document.createElement('span');
     copy.className = 'sgp-prompt-copy';
     nameCell.insertBefore(copy, label);
     while (copy.nextSibling) copy.appendChild(copy.nextSibling);
-    return copy;
 }
 
 /**
@@ -228,14 +227,7 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     row.draggable = Boolean(dragEnabled && !isCoarsePointer());
 
     const nameCell = row.querySelector(`.${getPrefix()}prompt_manager_prompt_name`);
-    const nameCopy = grouped ? wrapPromptName(nameCell) : nameCell;
-    if (muted && nameCopy) {
-        const badge = document.createElement('small');
-        badge.className = 'sgp-muted-badge';
-        badge.title = '所属分组已静音，本条目不会参与生成';
-        badge.textContent = '静音';
-        nameCopy.appendChild(badge);
-    }
+    if (grouped) wrapPromptName(nameCell);
 
     const handle = row.querySelector('.drag-handle');
     if (handle && managesDrag()) {

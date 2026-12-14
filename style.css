@@ -1876,16 +1876,6 @@ html.srg-popover-open body {
     opacity: .5;
 }
 
-#completion_prompt_manager_list .sgp-muted-badge {
-    margin-left: 5px;
-    padding: 0 5px;
-    color: var(--sgp-accent);
-    background: rgba(127, 127, 127, .12);
-    border-radius: 999px;
-    font-size: 9px;
-    vertical-align: 1px;
-}
-
 #completion_prompt_manager #completion_prompt_manager_list li.sgp-row-selected {
     background: rgba(127, 127, 127, .1);
     box-shadow: inset 3px 0 0 var(--sgp-accent);
@@ -1979,7 +1969,47 @@ html.srg-popover-open body {
     cursor: pointer;
 }
 
-.sgp-snapshot-actions,
+#sgp-prompt-snapshots {
+    container: sgp-snapshots / inline-size;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
+#sgp-prompt-snapshots .sgp-snapshot-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    margin-block: 6px;
+}
+
+#sgp-prompt-snapshots .sgp-snapshot-actions select {
+    grid-column: 1 / -1;
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    margin: 0;
+}
+
+#sgp-prompt-snapshots button[data-sgp-snapshot] {
+    box-sizing: border-box;
+    width: 100% !important;
+    min-width: 0;
+    min-height: 2em;
+    height: auto;
+    margin: 0;
+    padding: 3px 4px;
+    font: inherit;
+    white-space: nowrap !important;
+    justify-content: center;
+}
+
+@container sgp-snapshots (min-width: 15em) {
+    #sgp-prompt-snapshots .sgp-snapshot-actions {
+        grid-template-columns: 1fr 1.8fr 1.4fr 1fr;
+    }
+}
+
 .sgp-library-batch {
     display: flex;
     flex-wrap: wrap;
@@ -1988,7 +2018,6 @@ html.srg-popover-open body {
     margin-block: 5px;
 }
 
-.sgp-snapshot-actions select,
 .sgp-library-batch select {
     flex: 1 1 9rem;
     min-width: 0;
@@ -2587,7 +2616,7 @@ textarea.sgp-code-source {
     --sgp-token-width: clamp(22px, 7.5cqi, 34px);
     container: sgp-presets / inline-size;
     gap: 2px;
-    padding-inline-start: 0;
+    padding: 3px !important;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li:is(.sgp-group-head, .sgp-row:not(.sgp-group-member-collapsed)) {
