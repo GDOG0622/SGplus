@@ -131,6 +131,8 @@ assert.match(listSource, /data-sgp-group-menu=/, 'group headers must expose one 
 assert.match(listSource, /data-sgp-group-action="power" aria-pressed=[^\n]+\n\s*<span class="sgp-group-inline-actions"/, 'the group power button must be accessible without opening the ellipsis');
 assert.match(styleSource, /> li\.sgp-row:not\(\.sgp-group-member-collapsed\) \{[^}]*grid-template: 'name tokens actions' auto \/ minmax\(0, 1fr\) max-content max-content/, 'token counts must use only their content width before the controls');
 assert.match(styleSource, /> \.sgp-group-head \{\s*grid-template: 'handle name actions' auto \/ 1rem minmax\(0, 1fr\) max-content !important;/, 'group headers must end at the controls without a spare token column');
+assert.match(styleSource, /\.sgp-prompt-copy\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*flex-start;/, 'prompt badges must stay beside the first line of a wrapping title');
+assert.match(styleSource, /\.sgp-prompt-copy > :is\(\[data-role\], \.prompt-manager-injection-depth, \.prompt-manager-overridden\)\s*\{[^}]*height:\s*auto !important;[^}]*line-height:\s*1 !important;/, 'prompt badges must not inherit the host toolbar height');
 assert.match(styleSource, /\.sgp-row-actions-open \.sgp-prompt-actions\s*\{\s*display:\s*grid !important;/, 'row actions must open in a compact grid');
 assert.match(styleSource, /min-width:\s*max-content !important;/, 'host span widths must not collapse the horizontal action strip');
 

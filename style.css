@@ -2717,13 +2717,37 @@ textarea.sgp-code-source {
 }
 
 #completion_prompt_manager_list .sgp-prompt-copy {
+    display: flex;
+    align-items: flex-start;
+    column-gap: .25em;
     min-width: 0;
     overflow-wrap: anywhere;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li .sgp-prompt-copy > :is(a, span[title]:not(.fa-solid)) {
+    min-width: 0;
+    width: auto;
+    height: auto;
+    margin: 0;
     white-space: inherit !important;
     overflow-wrap: inherit;
+}
+
+/* The host sizes deeply nested spans like toolbar buttons. Keep metadata
+   beside the first line without letting it enlarge the text line box. */
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li .sgp-prompt-copy > :is([data-role], .prompt-manager-injection-depth, .prompt-manager-overridden) {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0;
+    margin: .25em 0 0 !important;
+    transition-property: opacity, color;
+    padding: 0;
+    font-size: .75em;
+    line-height: 1 !important;
+    white-space: nowrap;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .completion_prompt_manager_prompt_disabled .completion_prompt_manager_prompt_name,
@@ -2796,6 +2820,15 @@ textarea.sgp-code-source {
         padding-block-start: 0;
         padding-inline-end: 3px;
         line-height: 1;
+    }
+}
+
+/* Leave room for both role and depth on small screens. */
+@container sgp-presets (max-width: 300px) {
+    #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed),
+    #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .completion_prompt_manager_prompt_name,
+    #completion_prompt_manager_list .sgp-prompt-copy {
+        column-gap: 1px !important;
     }
 }
 
