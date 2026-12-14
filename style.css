@@ -119,21 +119,58 @@ html.srg-popover-open body {
 
 #srg-menu-entry::before,
 #srg-menu-entry::after,
-#srg-menu-entry > i,
-#srg-menu-entry > .fa,
-#srg-menu-entry > .fa-solid,
-#srg-menu-entry > .fa-layer-group,
-#srg-menu-entry > :not(.srg-menu-label),
-#srg-menu-entry [class*="fa-"],
-#srg-menu-entry svg {
+#srg-menu-entry > :not(.srg-menu-label):not(.srg-menu-folder) {
     display: none !important;
     content: none !important;
 }
 
 #srg-menu-entry .srg-menu-label {
-    display: block;
-    width: 100%;
-    text-align: center;
+    text-align: start;
+}
+
+#srg-menu-entry .srg-menu-folder {
+    flex: none;
+}
+
+#srg-popover .srg-search-result {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+#srg-popover .srg-search-result .srg-pop-item {
+    flex: 1;
+    min-width: 0;
+}
+
+#srg-popover .srg-search-result > button:last-child {
+    flex: none;
+}
+
+#srg-manager-mask .srg-resource-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+}
+
+#srg-manager-mask .srg-resource-actions select {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 90px;
+}
+
+@media (any-pointer: coarse) {
+    #srg-manager-mask [data-srg-manager-toggle],
+    #srg-manager-mask [data-srg-manager-select] {
+        -webkit-touch-callout: none;
+        user-select: none;
+    }
+}
+
+#srg-manager-mask button.dragging {
+    opacity: .55;
 }
 
 #srg-popover {

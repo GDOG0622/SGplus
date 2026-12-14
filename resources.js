@@ -45,6 +45,9 @@ const SOURCE_LABELS = {
 
 let activeAdapterId = '';
 let managerSearch = '';
+let batchSelection = null;
+let showRules = false;
+const groupingHistory = new WeakMap();
 let popoverSearch = '';
 let activePopoverAdapterId = '';
 let locateCurrentOnNextPopoverRender = false;
@@ -89,6 +92,7 @@ function normalizeResourceState(resource) {
             id: String(group.id || uid()),
             name: normalizeName(group.name) || '未命名分组',
             auto: Boolean(group.auto),
+            keyword: normalizeName(typeof group.keyword === 'string' ? group.keyword : typeof group.rule === 'string' ? group.rule : ''),
         }))
         .filter(group => {
             if (ids.has(group.id)) return false;
@@ -118,7 +122,7 @@ function getOrCreateGroup(state, label, auto = true) {
     const key = familyKey(label);
     let group = state.groups.find(item => familyKey(item.name) === key);
     if (!group) {
-        group = { id: uid('g'), name: normalizeName(label) || '未命名分组', auto };
+        group = { id: uid('g'), name: normalizeName(label) || '未命名分组', auto, keyword: '' };
         state.groups.push(group);
         state.collapsed[group.id] = true;
         state.managerCollapsed[group.id] = true;
@@ -220,7 +224,6 @@ class SelectAdapter {
         this.changeHandler = () => {
             this.updateTrigger();
             if (activePopoverAdapterId === this.id) {
-                locateCurrentOnNextPopoverRender = !this.multiple;
                 renderPopover();
             }
             if (adapters.get(activeAdapterId)?.stateId === this.stateId && document.getElementById(MANAGER_ID)?.classList.contains('open')) {
@@ -404,7 +407,6 @@ class SelectAdapter {
         }
         this.updateTrigger();
         if (activePopoverAdapterId === this.id && itemListChanged) {
-            locateCurrentOnNextPopoverRender = true;
             renderPopover();
         }
         if ((itemListChanged || selectionChanged) && adapters.get(activeAdapterId)?.stateId === this.stateId && document.getElementById(MANAGER_ID)?.classList.contains('open')) renderManager();
@@ -419,38 +421,81 @@ class SelectAdapter {
     }
 }
 
-export function applySmartGrouping(adapter, { announce = true, items = null } = {}) {
-    const state = getResourceState(adapter.stateId);
-    const names = (items || adapter.getItems()).map(item => item.key);
-    const unlocked = names.filter(name => !state.manualAssignments[name]);
+function groupingLayout(state) {
+    return { groups: state.groups, assignments: state.assignments, manualAssignments: state.manualAssignments };
+}
 
-    for (const name of unlocked) delete state.assignments[name];
+function canUndoGrouping(state, inventory) {
+    const previous = groupingHistory.get(state);
+    return previous?.inventory === inventory && previous.after === JSON.stringify(groupingLayout(state));
+}
+
+function undoSmartGrouping(state, inventory) {
+    if (!canUndoGrouping(state, inventory)) return false;
+    const previous = groupingHistory.get(state);
+    groupingHistory.delete(state);
+    const restoredIds = new Set(previous.layout.groups.map(group => group.id));
+    for (const collapsed of [state.collapsed, state.managerCollapsed]) {
+        for (const id of Object.keys(collapsed)) {
+            if (id !== '__loose' && !restoredIds.has(id)) delete collapsed[id];
+        }
+    }
+    Object.assign(state, previous.layout);
+    state.fingerprint = inventory;
+    scheduleSave();
+    return true;
+}
+
+export function applySmartGrouping(adapter, { announce = true, items = null, remember = announce } = {}) {
+    const state = getResourceState(adapter.stateId);
+    const resources = items || getManagerItems(adapter);
+    const names = new Set(resources.map(item => item.key));
+    const before = remember ? clone(groupingLayout(state)) : null;
+    const rules = state.groups.filter(group => group.keyword);
+    const unlocked = [];
+    let assigned = 0;
+    for (const item of resources) {
+        if (Object.hasOwn(state.manualAssignments, item.key) && state.manualAssignments[item.key]) continue;
+        const label = item.label.toLocaleLowerCase();
+        const group = rules.find(rule => label.includes(rule.keyword.toLocaleLowerCase()));
+        if (group) {
+            state.assignments[item.key] = group.id;
+            assigned++;
+        } else {
+            delete state.assignments[item.key];
+            unlocked.push(item.key);
+        }
+    }
     const inferred = inferGroups(unlocked, { minGroupSize: settings.minGroupSize });
     const usedGroupIds = new Set();
-    let assigned = 0;
 
     for (const cluster of inferred) {
         const group = getOrCreateGroup(state, cluster.label, true);
         usedGroupIds.add(group.id);
         for (const name of cluster.names) {
-            if (state.manualAssignments[name]) continue;
             state.assignments[name] = group.id;
             assigned++;
         }
     }
 
-    state.groups = state.groups.filter(group => {
-        if (!group.auto) return true;
-        return names.some(name => state.assignments[name] === group.id) || usedGroupIds.has(group.id);
-    });
+    for (const [name, id] of Object.entries(state.assignments)) {
+        if (names.has(name)) usedGroupIds.add(id);
+    }
+    state.groups = state.groups.filter(group => !group.auto || group.keyword || usedGroupIds.has(group.id));
     const liveIds = new Set(state.groups.map(group => group.id));
     for (const [name, groupId] of Object.entries(state.assignments)) {
-        if (!liveIds.has(groupId) || !names.includes(name)) {
+        if (!liveIds.has(groupId) || !names.has(name)) {
             delete state.assignments[name];
             delete state.manualAssignments[name];
         }
     }
     state.fingerprint = resourceFingerprint(names);
+    if (before) {
+        const after = JSON.stringify(groupingLayout(state));
+        if (after !== JSON.stringify(before)) {
+            groupingHistory.set(state, { layout: before, after, inventory: state.fingerprint });
+        }
+    }
     scheduleSave();
 
     if (announce) toast(`“${adapter.label}”已整理：${inferred.length} 个分组，${assigned} 个条目`, 'success');
@@ -458,12 +503,18 @@ export function applySmartGrouping(adapter, { announce = true, items = null } = 
 }
 
 function assignItem(stateId, itemName, groupId, manual = true) {
+    assignItems(stateId, [itemName], groupId, manual);
+}
+
+function assignItems(stateId, itemNames, groupId, manual = true) {
     const state = getResourceState(stateId);
     if (groupId && !state.groups.some(group => group.id === groupId)) return;
-    if (groupId) state.assignments[itemName] = groupId;
-    else delete state.assignments[itemName];
-    if (manual) state.manualAssignments[itemName] = true;
-    else delete state.manualAssignments[itemName];
+    for (const name of itemNames) {
+        if (groupId) state.assignments[name] = groupId;
+        else delete state.assignments[name];
+        if (manual) state.manualAssignments[name] = true;
+        else delete state.manualAssignments[name];
+    }
     state.fingerprint = '';
     scheduleSave();
 }
@@ -800,11 +851,16 @@ function renderPopover() {
         }
     }
 
-    const renderItems = items => items.map(item => `
+    const renderItems = items => items.map(item => {
+        const key = escapeHtml(item.key);
+        const option = `
         <button type="button" class="pgm-q-item srg-pop-item ${currentKeys.has(item.key) ? 'current' : ''}" data-srg-select="${escapeHtml(item.key)}" ${adapter.multiple ? `aria-pressed="${currentKeys.has(item.key) ? 'true' : 'false'}"` : ''}>
             <span class="pgm-current-dot srg-current-dot"></span><span>${escapeHtml(item.label)}</span>
-        </button>
-    `).join('');
+        </button>`;
+        return searching
+            ? `<div class="srg-search-result">${option}<button type="button" class="pgm-btn" data-srg-pop-locate="${key}">定位</button></div>`
+            : option;
+    }).join('');
 
     const sections = [];
     for (const group of state.groups) {
@@ -832,6 +888,7 @@ function renderPopover() {
         `);
     }
 
+    const previousTop = popover.querySelector('.srg-pop-list')?.scrollTop ?? 0;
     popover.innerHTML = `
         <div class="pgm-quick-head srg-pop-toolbar">
             <input type="search" class="pgm-search srg-search" data-srg-pop-search placeholder="搜索${escapeHtml(adapter.label)}..." value="${escapeHtml(popoverSearch)}">
@@ -840,7 +897,23 @@ function renderPopover() {
         <div class="pgm-quick-list srg-pop-list">${sections.join('') || '<div class="pgm-empty srg-empty">没有匹配的条目</div>'}</div>
     `;
 
+    const list = popover.querySelector('.srg-pop-list');
+    if (!shouldLocateCurrent) list.scrollTop = previousTop;
     const searchInput = popover.querySelector('[data-srg-pop-search]');
+    list.querySelectorAll('[data-srg-pop-locate]').forEach(button => {
+        button.addEventListener('click', () => {
+            const key = button.dataset.srgPopLocate;
+            popoverSearch = '';
+            locateCurrentOnNextPopoverRender = false;
+            state.collapsed[state.assignments[key] || '__loose'] = false;
+            scheduleSave();
+            renderPopover();
+            const row = popover.querySelector(`[data-srg-select="${CSS.escape(key)}"]`);
+            positionPopover(adapter);
+            centerItemInScroller(popover.querySelector('.srg-pop-list'), row);
+            row?.focus({ preventScroll: true });
+        });
+    });
     bindSearchInput(searchInput, ({ value, selectionStart, selectionEnd }) => {
         popoverSearch = value;
         renderPopover();
@@ -873,8 +946,8 @@ function renderPopover() {
     if (shouldLocateCurrent) {
         locateCurrentOnNextPopoverRender = false;
         requestAnimationFrame(() => {
-            const currentItem = popover.querySelector('.srg-pop-item.current');
-            centerItemInScroller(popover.querySelector('.srg-pop-list'), currentItem);
+            if (!list.isConnected || activePopoverAdapterId !== adapter.id) return;
+            centerItemInScroller(list, list.querySelector('.srg-pop-item.current'));
             positionPopover(adapter);
         });
     } else {
@@ -948,6 +1021,8 @@ function syncScopedManagerGeometry(viewportWidth, viewportHeight) {
 export function openManager(adapterId = '') {
     activeAdapterId = resolveManagerAdapterId(adapterId);
     managerSearch = '';
+    batchSelection = null;
+    showRules = false;
     locateCurrentOnNextManagerRender = true;
     // The reference script always opens its manager as a full overlay. Keep the
     // argument for backwards compatibility with older callers, but do not anchor
@@ -974,6 +1049,8 @@ function closeManager() {
     mask?.style.removeProperty('--srg-manager-height');
     managerAnchorRect = null;
     locateCurrentOnNextManagerRender = false;
+    batchSelection = null;
+    showRules = false;
     document.documentElement.classList.remove('srg-manager-open');
 }
 
@@ -1056,22 +1133,136 @@ function reorderGroup(state, sourceId, targetId, placeAfter = false) {
     return true;
 }
 
-function renderManagerItem(adapter, item, state, dragEnabled = true) {
+function renderManagerItem(adapter, item, state, dragEnabled, searching) {
     const assigned = state.assignments[item.key] || '';
     const pinned = Boolean(state.manualAssignments[item.key]);
+    const selected = isManagerItemSelected(adapter, item.key);
+    const key = escapeHtml(item.key);
     const options = ['<option value="">未分组</option>', ...state.groups.map(group => (
         `<option value="${escapeHtml(group.id)}" ${group.id === assigned ? 'selected' : ''}>${escapeHtml(group.name)}</option>`
     ))].join('');
     return `
-        <div class="pgm-preset srg-manager-item ${isManagerItemSelected(adapter, item.key) ? 'current' : ''}" draggable="${dragEnabled ? 'true' : 'false'}" data-srg-drag-item="${escapeHtml(item.key)}">
+        <div class="pgm-preset srg-manager-item ${selected ? 'current' : ''}" draggable="${dragEnabled ? 'true' : 'false'}" data-srg-drag-item="${key}">
             <div class="pgm-preset-main">
-                <span class="pgm-drag" title="拖动到其他分组">⠿</span>
-                <button type="button" class="pgm-preset-name srg-item-name ${isManagerItemSelected(adapter, item.key) ? 'current' : ''}" data-srg-manager-select="${escapeHtml(item.key)}" title="切换到此条目">${escapeHtml(item.label)}</button>
+                ${batchSelection
+                    ? `<input type="checkbox" data-srg-batch-key="${key}" aria-label="选择${escapeHtml(item.label)}" ${batchSelection.has(item.key) ? 'checked' : ''}>`
+                    : '<span class="pgm-drag" title="拖动到其他分组">⠿</span>'}
+                <button type="button" class="pgm-preset-name srg-item-name ${selected ? 'current' : ''}" data-srg-manager-select="${key}" title="${batchSelection ? '勾选此条目' : '切换到此条目'}">${escapeHtml(item.label)}</button>
             </div>
-            <select class="pgm-move srg-group-select" data-srg-assign="${escapeHtml(item.key)}">${options}</select>
+            ${searching && !batchSelection
+                ? `<button type="button" class="pgm-btn" data-srg-manager-locate="${key}">定位</button>`
+                : `<select class="pgm-move srg-group-select" data-srg-assign="${key}" ${batchSelection ? 'disabled' : ''}>${options}</select>`}
             <span class="srg-pin ${pinned ? 'active' : ''}" title="${pinned ? '手动位置：自动整理会保留' : '自动位置'}"><i class="fa-solid fa-thumbtack"></i></span>
         </div>
     `;
+}
+
+function bindBatchControls(panel, adapter, managerItems, visibleItems) {
+    const move = panel.querySelector('[data-srg-batch-move]');
+    const target = panel.querySelector('[data-srg-batch-target]');
+    const available = new Set(managerItems.map(item => item.key));
+    for (const key of batchSelection) {
+        if (!available.has(key)) batchSelection.delete(key);
+    }
+    const refreshCount = () => {
+        move.disabled = batchSelection.size === 0;
+        move.textContent = `移动所选（${batchSelection.size}）`;
+    };
+    refreshCount();
+    panel.querySelectorAll('[data-srg-batch-key]').forEach(box => {
+        box.addEventListener('change', () => {
+            if (box.checked) batchSelection.add(box.dataset.srgBatchKey);
+            else batchSelection.delete(box.dataset.srgBatchKey);
+            refreshCount();
+        });
+    });
+    panel.querySelector('[data-srg-batch-all]').addEventListener('click', () => {
+        for (const item of visibleItems) batchSelection.add(item.key);
+        renderManager();
+    });
+    move.addEventListener('click', () => {
+        const liveKeys = getManagerItems(adapter).map(item => item.key).filter(key => batchSelection.has(key));
+        if (liveKeys.length) assignItems(adapter.stateId, liveKeys, target.value);
+        batchSelection = null;
+        renderManager();
+    });
+}
+
+function bindResourceTouchDrag(list, onDrop) {
+    let gesture = null;
+    let target = null;
+    let timer = null;
+    let frame = null;
+    const setTarget = section => {
+        if (section === target) return;
+        target?.classList.remove('drag-over');
+        target = section;
+        target?.classList.add('drag-over');
+    };
+    const reset = () => {
+        clearTimeout(timer);
+        if (frame != null) cancelAnimationFrame(frame);
+        frame = null;
+        gesture?.handle.classList.remove('dragging');
+        gesture = null;
+        setTarget(null);
+    };
+    const trackDropZone = () => {
+        if (!gesture?.dragging || !list.isConnected) {
+            reset();
+            return;
+        }
+        const { x, y } = gesture;
+        const bounds = list.getBoundingClientRect();
+        if (y < bounds.top + 32) list.scrollTop -= 10;
+        if (y > bounds.bottom - 32) list.scrollTop += 10;
+        const hit = document.elementFromPoint(x, y)?.closest('[data-srg-drop-group]');
+        setTarget(hit && list.contains(hit) ? hit : null);
+        frame = requestAnimationFrame(trackDropZone);
+    };
+    list.addEventListener('touchstart', event => {
+        reset();
+        if (event.touches.length !== 1) return;
+        const handle = event.target.closest('[data-srg-manager-select], [data-srg-manager-toggle]');
+        if (!handle || handle.dataset.srgManagerToggle === '__loose') return;
+        const { identifier, clientX: x, clientY: y } = event.touches[0];
+        gesture = { identifier, x, y, handle, dragging: false };
+        timer = setTimeout(() => {
+            if (!list.isConnected) return reset();
+            gesture.dragging = true;
+            handle.classList.add('dragging');
+        }, 450);
+    }, { passive: true });
+    list.addEventListener('touchmove', event => {
+        if (!gesture || event.touches.length !== 1) return reset();
+        const touch = event.touches[0];
+        if (touch.identifier !== gesture.identifier) return reset();
+        if (!gesture.dragging) {
+            if (Math.hypot(touch.clientX - gesture.x, touch.clientY - gesture.y) > 8) reset();
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        gesture.x = touch.clientX;
+        gesture.y = touch.clientY;
+        if (frame == null) trackDropZone();
+    }, { passive: false });
+    list.addEventListener('touchend', event => {
+        const touch = [...event.changedTouches].find(item => item.identifier === gesture?.identifier);
+        if (gesture?.dragging && touch) {
+            event.preventDefault();
+            const handle = gesture.handle;
+            const hit = document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-srg-drop-group]');
+            reset();
+            if (hit && list.contains(hit)) onDrop(handle, hit, touch.clientY);
+            return;
+        }
+        reset();
+    }, { passive: false });
+    list.addEventListener('touchcancel', reset);
+    list.addEventListener('contextmenu', event => {
+        if (gesture) event.preventDefault();
+    });
 }
 
 export function renderManager() {
@@ -1079,6 +1270,7 @@ export function renderManager() {
     const panel = mask.querySelector('.srg-manager');
     const previousBody = panel.querySelector('.pgm-body');
     const previousScrollTop = previousBody?.scrollTop || 0;
+    const previousBatchTarget = panel.querySelector('[data-srg-batch-target]')?.value;
     const shouldRestoreScroll = Boolean(previousBody);
     const managerAdapters = getManagerAdapters();
     if (!managerAdapters.some(item => item.id === activeAdapterId)) activeAdapterId = managerAdapters[0]?.id || '';
@@ -1100,7 +1292,12 @@ export function renderManager() {
     const managerItems = getManagerItems(adapter);
     const { state, buckets, loose } = groupBuckets(adapter, managerSearch, managerItems);
     const searching = Boolean(normalizeName(managerSearch));
-    const dragEnabled = !searching && !window.matchMedia?.('(pointer: coarse)')?.matches;
+    const dragEnabled = !searching && !batchSelection;
+    const nativeDrag = dragEnabled && !window.matchMedia?.('(pointer: coarse)')?.matches;
+    const inventory = resourceFingerprint(managerItems.map(item => item.key));
+    const groupOptions = state.groups.map(group =>
+        `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}${group.keyword ? `（${escapeHtml(group.keyword)}）` : ''}</option>`
+    ).join('');
     const selectedKey = adapter.getSelectedKey();
     const selectedGroupId = selectedKey ? (state.assignments[selectedKey] || '') : '';
     const shouldLocateCurrent = locateCurrentOnNextManagerRender && !searching;
@@ -1123,7 +1320,7 @@ export function renderManager() {
         sections.push(`
             <section class="pgm-group srg-manager-group ${collapsed ? 'collapsed' : ''}" data-srg-drop-group="${escapeHtml(group.id)}">
                 <div class="pgm-group-head srg-manager-group-head">
-                    <span class="pgm-drag srg-group-drag" draggable="${dragEnabled ? 'true' : 'false'}" data-srg-drag-group="${escapeHtml(group.id)}" title="拖动分组排序">⠿</span>
+                    <span class="pgm-drag srg-group-drag" draggable="${nativeDrag ? 'true' : 'false'}" data-srg-drag-group="${escapeHtml(group.id)}" title="拖动分组排序">⠿</span>
                     <button type="button" class="pgm-group-toggle srg-group-heading" data-srg-manager-toggle="${escapeHtml(group.id)}" aria-expanded="${collapsed ? 'false' : 'true'}">
                         <span class="pgm-chevron srg-chevron">▾</span><strong class="pgm-group-name">${escapeHtml(group.name)}</strong><span class="pgm-count srg-count">${items.length}</span>
                     </button>
@@ -1134,11 +1331,11 @@ export function renderManager() {
                         <button type="button" class="pgm-row-btn srg-row-button danger" data-srg-delete-group="${escapeHtml(group.id)}" aria-label="删除分组（条目保留）" title="删除分组（条目保留）">×</button>
                     </div>
                 </div>
-                <div class="pgm-group-body srg-manager-group-body">${collapsed ? '' : (items.map(item => renderManagerItem(adapter, item, state, dragEnabled)).join('') || '<div class="pgm-empty srg-empty">把条目拖到这里，或使用右侧“移动到”</div>')}</div>
+                <div class="pgm-group-body srg-manager-group-body">${collapsed ? '' : (items.map(item => renderManagerItem(adapter, item, state, nativeDrag, searching)).join('') || '<div class="pgm-empty srg-empty">把条目拖到这里，或使用右侧“移动到”</div>')}</div>
             </section>
         `);
     }
-    if (loose.length || !state.groups.length) {
+    if (loose.length || !searching) {
         const collapsed = searching ? false : (shouldLocateCurrent && !selectedGroupId ? false : state.managerCollapsed.__loose !== false);
         sections.push(`
             <section class="pgm-group srg-manager-group loose ${collapsed ? 'collapsed' : ''}" data-srg-drop-group="">
@@ -1147,7 +1344,7 @@ export function renderManager() {
                         <span class="pgm-chevron srg-chevron">▾</span><strong class="pgm-group-name">未分组</strong><span class="pgm-count srg-count">${loose.length}</span>
                     </button>
                 </div>
-                <div class="pgm-group-body srg-manager-group-body">${collapsed ? '' : (loose.map(item => renderManagerItem(adapter, item, state, dragEnabled)).join('') || '<div class="pgm-empty srg-empty">暂无未分组条目</div>')}</div>
+                <div class="pgm-group-body srg-manager-group-body">${collapsed ? '' : (loose.map(item => renderManagerItem(adapter, item, state, nativeDrag, searching)).join('') || '<div class="pgm-empty srg-empty">暂无未分组条目</div>')}</div>
             </section>
         `);
     }
@@ -1163,8 +1360,20 @@ export function renderManager() {
             <input type="search" class="pgm-search srg-search" data-srg-manager-search placeholder="搜索${escapeHtml(adapter.label)}..." value="${escapeHtml(managerSearch)}">
             <button type="button" class="pgm-btn primary srg-action-button" data-srg-smart>智能整理并合并</button>
             <button type="button" class="pgm-btn srg-action-button" data-srg-add-group>＋ 新建分组</button>
+            <button type="button" class="pgm-btn srg-action-button" data-srg-batch aria-pressed="${Boolean(batchSelection)}">${batchSelection ? '退出多选' : '多选'}</button>
+            <button type="button" class="pgm-btn srg-action-button" data-srg-rules aria-expanded="${showRules}" ${groupOptions ? '' : 'disabled'}>归组规则</button>
+            ${canUndoGrouping(state, inventory) ? '<button type="button" class="pgm-btn srg-action-button" data-srg-undo>撤销整理</button>' : ''}
         </div>
-        <div class="pgm-hint srg-manager-hint">桌面端可拖动分组调整顺序，也可把条目拖到其他分组；手机端使用每行右侧的“移动到”。手动调整后的分组会保留，条目本体不会被修改。</div>
+        ${batchSelection ? `<div class="srg-resource-actions">
+            <button type="button" class="pgm-btn" data-srg-batch-all>全选当前结果</button>
+            <select aria-label="批量移动目标" data-srg-batch-target><option value="">未分组</option>${groupOptions}</select>
+            <button type="button" class="pgm-btn" data-srg-batch-move>移动所选</button>
+        </div>` : ''}
+        ${showRules && groupOptions ? `<div class="srg-resource-actions">
+            <select aria-label="规则所属分组" data-srg-rule-group>${groupOptions}</select>
+            <button type="button" class="pgm-btn" data-srg-rule-edit>编辑关键词</button>
+        </div>` : ''}
+        <div class="pgm-hint srg-manager-hint">手机上长按组名排序，长按条目名移组。</div>
         <div class="pgm-body srg-manager-list">${sections.join('') || '<div class="pgm-empty srg-empty srg-empty-large">没有匹配的条目</div>'}</div>
     `;
 
@@ -1173,6 +1382,8 @@ export function renderManager() {
         button.addEventListener('click', () => {
             activeAdapterId = button.dataset.srgTab || '';
             managerSearch = '';
+            batchSelection = null;
+            showRules = false;
             renderManager();
         });
     });
@@ -1197,6 +1408,55 @@ export function renderManager() {
         applySmartGrouping(adapter, { items: managerItems });
         renderManager();
     });
+    panel.querySelector('[data-srg-undo]')?.addEventListener('click', () => {
+        const liveInventory = resourceFingerprint(getManagerItems(adapter).map(item => item.key));
+        if (undoSmartGrouping(getResourceState(adapter.stateId), liveInventory)) toast('已撤销智能整理', 'success');
+        renderManager();
+    });
+    panel.querySelector('[data-srg-rules]').addEventListener('click', () => {
+        showRules = !showRules;
+        renderManager();
+        panel.querySelector(showRules ? '[data-srg-rule-group]' : '[data-srg-rules]')?.focus();
+    });
+    panel.querySelector('[data-srg-rule-edit]')?.addEventListener('click', async () => {
+        const groupId = panel.querySelector('[data-srg-rule-group]').value;
+        const group = state.groups.find(item => item.id === groupId);
+        if (!group) return;
+        const input = await promptText(group.name, '名称包含关键词时自动归入该组。多个规则命中时，靠前的分组优先。留空可删除规则。', group.keyword);
+        if (input == null || settings.resources[adapter.stateId] !== state) return;
+        const liveGroup = state.groups.find(item => item.id === groupId);
+        if (!liveGroup) return;
+        const keyword = normalizeName(input);
+        if (liveGroup.keyword === keyword) return;
+        liveGroup.keyword = keyword;
+        liveGroup.auto = false;
+        scheduleSave();
+        renderManager();
+        toast('关键词已保存，可点智能整理应用到现有条目', 'success');
+    });
+    if (batchSelection) {
+        if (state.groups.some(group => group.id === previousBatchTarget)) {
+            panel.querySelector('[data-srg-batch-target]').value = previousBatchTarget;
+        }
+        bindBatchControls(panel, adapter, managerItems, [...buckets.values()].flat().concat(loose));
+    }
+    panel.querySelector('[data-srg-batch]').addEventListener('click', () => {
+        batchSelection = batchSelection ? null : new Set();
+        renderManager();
+    });
+    panel.querySelectorAll('[data-srg-manager-locate]').forEach(button => {
+        button.addEventListener('click', () => {
+            const key = button.dataset.srgManagerLocate;
+            state.managerCollapsed[state.assignments[key] || '__loose'] = false;
+            managerSearch = '';
+            locateCurrentOnNextManagerRender = false;
+            scheduleSave();
+            renderManager();
+            const row = panel.querySelector(`[data-srg-drag-item="${CSS.escape(key)}"]`);
+            centerItemInScroller(panel.querySelector('.pgm-body'), row);
+            row?.querySelector('[data-srg-manager-select]')?.focus({ preventScroll: true });
+        });
+    });
     panel.querySelector('[data-srg-add-group]')?.addEventListener('click', async () => {
         const name = normalizeName(await promptText('新建分组', '请输入分组名称：', ''));
         if (!name) return;
@@ -1217,6 +1477,10 @@ export function renderManager() {
     });
     panel.querySelectorAll('[data-srg-manager-select]').forEach(button => {
         button.addEventListener('click', () => {
+            if (batchSelection) {
+                button.parentElement.querySelector('[data-srg-batch-key]')?.click();
+                return;
+            }
             selectManagerItem(adapter, button.dataset.srgManagerSelect || '');
             renderManager();
         });
@@ -1234,14 +1498,21 @@ export function renderManager() {
         draggingGroupId = '';
         panel.querySelectorAll('.dragging, .drag-over').forEach(element => element.classList.remove('dragging', 'drag-over'));
     };
-    const rerenderAtCurrentScroll = () => {
-        const scrollTop = panel.querySelector('.pgm-body')?.scrollTop || 0;
-        renderManager();
-        requestAnimationFrame(() => {
-            const body = panel.querySelector('.pgm-body');
-            if (body) body.scrollTop = Math.min(scrollTop, Math.max(0, body.scrollHeight - body.clientHeight));
-        });
+    const dropResource = (itemKey, groupId, section, clientY) => {
+        const destination = section.dataset.srgDropGroup || '';
+        if (itemKey) {
+            assignItem(adapter.stateId, itemKey, destination, true);
+            renderManager();
+        } else {
+            const bounds = section.getBoundingClientRect();
+            const after = clientY > bounds.top + bounds.height / 2;
+            if (reorderGroup(state, groupId, destination, after)) renderManager();
+        }
     };
+    const body = panel.querySelector('.pgm-body');
+    if (dragEnabled) bindResourceTouchDrag(body, (handle, section, y) => {
+        dropResource(handle.dataset.srgManagerSelect, handle.dataset.srgManagerToggle, section, y);
+    });
     panel.querySelectorAll('[data-srg-drag-item][draggable="true"]').forEach(row => {
         row.addEventListener('dragstart', event => {
             event.stopPropagation();
@@ -1286,18 +1557,10 @@ export function renderManager() {
             if (!draggingItemKey && !draggingGroupId) return;
             event.preventDefault();
             event.stopPropagation();
-            const targetGroupId = section.dataset.srgDropGroup || '';
-            if (draggingItemKey) {
-                assignItem(adapter.stateId, draggingItemKey, targetGroupId, true);
-                clearDragState();
-                rerenderAtCurrentScroll();
-                return;
-            }
-            const bounds = section.getBoundingClientRect();
-            const placeAfter = event.clientY > bounds.top + bounds.height / 2;
-            const changed = reorderGroup(state, draggingGroupId, targetGroupId, placeAfter);
+            const itemKey = draggingItemKey;
+            const groupId = draggingGroupId;
             clearDragState();
-            if (changed) rerenderAtCurrentScroll();
+            dropResource(itemKey, groupId, section, event.clientY);
         });
     });
     panel.querySelectorAll('[data-srg-up]').forEach(button => button.addEventListener('click', () => {
@@ -1347,14 +1610,10 @@ export function renderManager() {
     if (shouldLocateCurrent) {
         locateCurrentOnNextManagerRender = false;
         requestAnimationFrame(() => {
-            const currentItem = panel.querySelector('.pgm-preset.current');
-            centerItemInScroller(panel.querySelector('.pgm-body'), currentItem);
+            if (body.isConnected) centerItemInScroller(body, body.querySelector('.pgm-preset.current'));
         });
     } else if (shouldRestoreScroll) {
-        requestAnimationFrame(() => {
-            const body = panel.querySelector('.pgm-body');
-            if (body) body.scrollTop = Math.min(previousScrollTop, Math.max(0, body.scrollHeight - body.clientHeight));
-        });
+        body.scrollTop = previousScrollTop;
     }
 }
 
@@ -1414,11 +1673,17 @@ function scrubMenuEntryIcon(item) {
     if (!label) {
         label = document.createElement('span');
         label.className = 'srg-menu-label';
-        item.replaceChildren(label);
-    } else {
-        for (const child of [...item.children]) {
-            if (child !== label) child.remove();
-        }
+        item.append(label);
+    }
+    let icon = item.querySelector(':scope > .srg-menu-folder');
+    if (!icon) {
+        icon = document.createElement('i');
+        icon.className = 'srg-menu-folder extensionsMenuExtensionButton fa-solid fa-fw fa-folder';
+        icon.setAttribute('aria-hidden', 'true');
+        item.prepend(icon);
+    }
+    for (const child of [...item.children]) {
+        if (child !== label && child !== icon) child.remove();
     }
     if (label.textContent !== DISPLAY_NAME) label.textContent = DISPLAY_NAME;
 }

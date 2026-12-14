@@ -113,7 +113,7 @@ function createSettingsPanel() {
         let groups = 0;
         let assigned = 0;
         for (const adapter of getManagerAdapters()) {
-            const result = applySmartGrouping(adapter, { announce: false, items: getManagerItems(adapter) });
+            const result = applySmartGrouping(adapter, { announce: false, remember: true, items: getManagerItems(adapter) });
             groups += result.groups;
             assigned += result.assigned;
         }

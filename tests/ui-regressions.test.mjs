@@ -45,7 +45,7 @@ assert.match(styleSource, /#srg-manager-mask \.pgm-preset \{[\s\S]*?min-height:\
 
 assert.doesNotMatch(indexSource, /<b><i class="fa-solid fa-layer-group"><\/i>/, 'settings title must not restore the removed icon');
 assert.match(resourcesSource, /function scrubMenuEntryIcon\(item\)/, 'menu icon cleanup must survive host-side reinjection');
-assert.match(styleSource, /#srg-menu-entry > :not\(\.srg-menu-label\)/, 'menu entry must hide host-injected children');
+assert.match(styleSource, /#srg-menu-entry > :not\(\.srg-menu-label\):not\(\.srg-menu-folder\)/, 'menu entry must only show the label and its folder icon');
 
 assert.match(resourcesSource, /classList\.add\('srg-popover-open'\)/, 'opening the quick picker must lock background scrolling');
 assert.match(resourcesSource, /classList\.remove\('srg-popover-open'\)/, 'closing the quick picker must unlock background scrolling');
