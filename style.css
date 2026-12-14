@@ -2613,7 +2613,6 @@ textarea.sgp-code-source {
 /* Grouped rows use the available panel width, including in narrow desktop drawers. */
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) {
     --sgp-action-size: clamp(30px, 9cqi, 36px);
-    --sgp-token-width: clamp(22px, 7.5cqi, 34px);
     container: sgp-presets / inline-size;
     gap: 2px;
     padding: 3px !important;
@@ -2630,14 +2629,14 @@ textarea.sgp-code-source {
     min-inline-size: 0 !important;
     max-inline-size: 100% !important;
     min-block-size: calc(var(--sgp-action-size) + 8px) !important;
-    padding: 3px 6px !important;
+    padding: 3px !important;
     margin-inline: 0 !important;
     writing-mode: horizontal-tb !important;
     overflow: visible !important;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-group-head {
-    grid-template: 'handle name actions tokens' auto / 1rem minmax(0, 1fr) max-content var(--sgp-token-width) !important;
+    grid-template: 'handle name actions' auto / 1rem minmax(0, 1fr) max-content !important;
 }
 
 #completion_prompt_manager_list > li.sgp-group-head {
@@ -2648,16 +2647,15 @@ textarea.sgp-code-source {
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed) {
     --sgp-action-size: clamp(24px, calc(var(--mainFontSize, 1rem) * 1.55), 30px);
-    grid-template: 'name actions tokens' auto / minmax(0, 1fr) max-content minmax(var(--sgp-token-width), max-content) !important;
+    grid-template: 'name tokens actions' auto / minmax(0, 1fr) max-content max-content !important;
     align-items: start !important;
-    padding-block: 3px !important;
     border: 0 !important;
     border-block-end: 1px solid color-mix(in srgb, var(--sgp-border) 66%, transparent) !important;
     border-radius: 0 !important;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed):has(> :is(.drag-handle:not([hidden]), .sgp-check)) {
-    grid-template: 'handle name actions tokens' auto / 1rem minmax(0, 1fr) max-content minmax(var(--sgp-token-width), max-content) !important;
+    grid-template: 'handle name tokens actions' auto / 1rem minmax(0, 1fr) max-content max-content !important;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-row:not(.sgp-row-selected, .sgp-range-inside, .sgp-range-start, .sgp-range-end, .sgp-dragging, .sgp-insert-before, .sgp-insert-after, .sgp-insert-into) {
@@ -2782,14 +2780,10 @@ textarea.sgp-code-source {
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .prompt_manager_prompt_tokens[data-pm-tokens="-"] {
-    visibility: hidden;
+    display: none !important;
 }
 
 @container sgp-presets (max-width: 320px) {
-    #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-group-head {
-        grid-template: 'handle name actions' auto / 1rem minmax(0, 1fr) max-content !important;
-    }
-
     #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed) {
         grid-template: 'name actions' auto 'name tokens' minmax(0, 1fr) / minmax(0, 1fr) max-content !important;
     }
@@ -2802,10 +2796,6 @@ textarea.sgp-code-source {
         padding-block-start: 0;
         padding-inline-end: 3px;
         line-height: 1;
-    }
-
-    #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .prompt_manager_prompt_tokens[data-pm-tokens="-"] {
-        display: none;
     }
 }
 
