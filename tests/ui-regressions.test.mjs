@@ -116,6 +116,9 @@ assert.match(listSource, /control\.disabled = !hasSelection;/, 'batch buttons mu
 assert.match(listSource, /syncBatchBar\(list\);/, 'the checkbox handler must refresh the batch bar');
 assert.match(listSource, /row\.addEventListener\('click', event => \{[^}]*\.sgp-controls-cell, input[^}]*input\.click\(\);\s*\}, true\)/, 'batch row clicks must toggle once without intercepting checkboxes or action controls');
 assert.match(listSource, /assignPrompts\(targets, groupId\);[^}]*view\.selection\.clear\(\);\s*syncBatchBar\(list\);/, 'a completed move must clear the prior batch before another move');
+assert.match(listSource, /syncBatchBar\(list\);\s*view\.selecting = false;/, 'finish batch mode so the handles return after transferring entries');
+assert.match(listSource, /handle\.hidden = view\.selecting \|\| \(!nativeGroupDrag && !dragEnabled\);/, 'a usable drag handle must remain visible on mouse and hybrid devices');
+assert.match(styleSource, /\.drag-handle\[data-sgp-row-handle\][^{]*\{[^}]*touch-action:\s*none/, 'only drag handles must reserve touch gestures');
 assert.match(styleSource, /input\.sgp-check \{[^}]*inline-size: 1rem !important;[^}]*block-size: 1rem !important;/, 'the host-styled checkbox must retain a clickable area in the handle column');
 assert.match(listSource, /const hasOpenMenu =[\s\S]*?if \(event\.key !== 'Escape' \|\| !hasOpenMenu\) return;[\s\S]*?event\.stopPropagation\(\);/, 'Escape must close only the active inline menu, not the host drawer behind it');
 assert.match(listSource, /const shouldEnable = liveGroup\.enabled === false;\s*setGroupEnabled\(groupId, shouldEnable\);/, 'the mute toast must be decided before the live state is mutated');

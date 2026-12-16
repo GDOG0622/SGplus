@@ -56,6 +56,7 @@ import {
     deleteGroup,
     findGroup,
     getMutedPromptIds,
+    getPresetName,
     moveBlock,
     movePromptNextTo,
     movePromptWithin,
@@ -153,7 +154,7 @@ function renderGroupHeader(block, { index, total, dragEnabled, searching }) {
 
     return `
         <li class="sgp-block pgm-group sgp-group sgp-group-head ${collapsed ? 'collapsed' : ''} ${muted ? 'sgp-group-muted' : ''}" data-sgp-group="${escapeHtml(group.id)}" data-sgp-block="${escapeHtml(group.id)}">
-            <span class="pgm-drag sgp-block-drag" draggable="${dragEnabled && !isCoarsePointer() ? 'true' : 'false'}" data-sgp-drag-block="${escapeHtml(group.id)}" title="拖动分组排序">⠿</span>
+            <span class="pgm-drag sgp-block-drag" draggable="${dragEnabled && !window.PointerEvent && !isCoarsePointer() ? 'true' : 'false'}" ${dragEnabled ? `data-sgp-drag-block="${escapeHtml(group.id)}" title="拖动分组排序"` : 'aria-hidden="true"'}>⠿</span>
             <button type="button" class="pgm-group-toggle sgp-group-toggle" data-sgp-collapse="${escapeHtml(group.id)}" aria-expanded="${collapsed ? 'false' : 'true'}">
                 <span class="pgm-chevron">▾</span><strong class="pgm-group-name">${escapeHtml(group.name)}</strong><span class="pgm-count">${enabledCount}/${block.members.length}</span>
             </button>
@@ -231,12 +232,19 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     const nameCell = row.querySelector(`.${getPrefix()}prompt_manager_prompt_name`);
     if (grouped) wrapPromptName(nameCell);
 
-    const handle = row.querySelector('.drag-handle');
+    let handle = row.querySelector('.drag-handle');
+    if (!handle && dragEnabled) {
+        handle = document.createElement('span');
+        handle.className = 'drag-handle';
+        handle.textContent = '⠿';
+        row.prepend(handle);
+    }
     if (handle && managesDrag()) {
         if (grouped) handle.textContent = '⠿';
         const nativeGroupDrag = grouped && !usesCustomDrag() && !settings.promptDragLocked && !normalizeName(view.search)
             && !view.groupRange;
-        handle.hidden = view.selecting || (grouped && !nativeGroupDrag && !(dragEnabled && isCoarsePointer()));
+        handle.hidden = view.selecting || (!nativeGroupDrag && !dragEnabled);
+        if (!handle.hidden) handle.title = '按住拖动排序';
         handle.classList.toggle('ui-sortable-handle', Boolean((dragEnabled || nativeGroupDrag) && !view.selecting));
         handle.toggleAttribute('data-sgp-row-handle', Boolean(dragEnabled && !view.selecting));
     }
@@ -1063,6 +1071,7 @@ function bindListEvents(list, { dragEnabled, searching }) {
         // End this batch even when the entries were already in place.
         view.selection.clear();
         syncBatchBar(list);
+        view.selecting = false;
         if (changed) toast(`已移动 ${targets.length} 个条目`, 'success');
         else toast('所选条目已在目标位置');
         rerender();
@@ -1121,10 +1130,14 @@ function bindListEvents(list, { dragEnabled, searching }) {
             void runRowAction(list, element.dataset.sgpRowId, element.dataset.sgpRowAction, element);
         });
     });
-    if (dragEnabled) bindPromptDrag(list, {
+    if (!dragEnabled) return;
+    const preset = getPresetName();
+    bindPromptDrag(list, {
         getScrollContainer,
         wholeRow: settings.promptMobileWholeRowDrag,
-        canDrag: () => !settings.promptDragLocked && usesCustomDrag() && !view.selecting && !view.groupRange && !normalizeName(view.search),
+        canDrag: () => settings.enabled && !settings.promptDragLocked && usesCustomDrag()
+            && !view.selecting && !view.groupRange && !normalizeName(view.search)
+            && getPromptManager()?.listElement === list && getPresetName() === preset,
         onDrop: (source, target, after) => {
             if (dropPrompt(source, target, after)) rerender();
         },

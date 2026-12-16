@@ -1,10 +1,10 @@
 {
   "name": "sillytavern-sgplus",
-  "version": "3.8.0",
+  "version": "3.8.1",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/grouping.test.mjs && node tests/prompt-groups.test.mjs && node tests/ui-regressions.test.mjs && node tests/performance.test.mjs",
+    "test": "node tests/grouping.test.mjs && node tests/prompt-groups.test.mjs && node tests/ui-regressions.test.mjs && node tests/performance.test.mjs && node tests/prompt-drag.test.mjs",
     "build:editor": "node dev/build-codemirror.mjs",
     "sandbox": "bash dev/sandbox.sh",
     "sandbox:reset": "bash dev/sandbox.sh reset"

@@ -70,7 +70,7 @@ function createSettingsPanel() {
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptCodeMirror"><span>预设内容 CodeMirror 编辑器</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptAutoSaveOnEntryEdit"><span>编辑条目后自动保存预设</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptDragOptimization"><span>预设条目拖拽优化</span></label>
-                <label class="checkbox_label" title="手机可长按条目空白区域拖拽。仅开启拖拽优化时，长按左侧手柄。"><input type="checkbox" data-srg-setting="promptMobileWholeRowDrag"><span>手机长按整条拖拽</span></label>
+                <label class="checkbox_label" title="左侧手柄按住就能拖，开启此项后还可以长按条目空白区域拖动。"><input type="checkbox" data-srg-setting="promptMobileWholeRowDrag"><span>手机长按整条拖拽</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="promptDragLocked"><span>锁定条目拖拽（避免误拖）</span></label>
                 <div class="srg-settings-group-title">正则列表</div>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhanceRegex"><span>接管正则列表（全局 / 角色 / 预设分组）</span></label>

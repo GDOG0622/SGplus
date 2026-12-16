@@ -12,10 +12,11 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
     cancelPromptDrag();
     const controller = new AbortController();
     const listenerOptions = { signal: controller.signal };
+    const capture = { ...listenerOptions, capture: true, passive: false };
     let source = null;
     let target = null;
     let after = false;
-    let touch = null;
+    let contact = null;
     let pending = 0;
     let ghost = null;
     let frame = 0;
@@ -48,7 +49,9 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         cancelAnimationFrame(frame);
         pending = 0;
         frame = 0;
-        touch = null;
+        const pointer = contact?.pointerId;
+        contact = null;
+        if (pointer != null && list.hasPointerCapture?.(pointer)) list.releasePointerCapture(pointer);
         ghost?.remove();
         ghost = null;
         source?.classList.remove('sgp-dragging');
@@ -61,10 +64,16 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         const to = target;
         const dropAfter = after;
         reset();
-        if (apply && from && to && canDrag()) onDrop(from, to, dropAfter);
+        if (apply && from && to && list.isConnected && from.parentElement === list && to.parentElement === list && canDrag()) {
+            onDrop(from, to, dropAfter);
+        }
     }
 
     list.addEventListener('dragstart', event => {
+        if (contact) {
+            event.preventDefault();
+            return;
+        }
         if (!canDrag() || event.target?.closest?.(CONTROL_SELECTOR)) return;
         const row = findRow(event.target);
         if (!row || (row.matches('.sgp-group') && !event.target.closest(HANDLE_SELECTOR))) return;
@@ -74,7 +83,7 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
     }, listenerOptions);
     list.addEventListener('dragover', event => {
-        if (!source || touch) return;
+        if (!source || contact) return;
         event.preventDefault();
         trackTarget(event.target, event.clientY);
     }, listenerOptions);
@@ -82,41 +91,42 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         if (source && !list.contains(event.relatedTarget)) clearTarget();
     }, listenerOptions);
     list.addEventListener('drop', event => {
-        if (!source || touch) return;
+        if (!source || contact) return;
         event.preventDefault();
         trackTarget(event.target, event.clientY);
         finish(true);
     }, listenerOptions);
-    list.addEventListener('dragend', reset, listenerOptions);
+    list.addEventListener('dragend', () => { if (!contact) reset(); }, listenerOptions);
 
-    function updateTouchTarget() {
-        ghost.style.transform = `translateY(${touch.y - touch.startY}px)`;
-        trackTarget(document.elementFromPoint(touch.x, touch.y), touch.y);
+    function updateContactTarget() {
+        ghost.style.transform = `translateY(${contact.y - contact.startY}px)`;
+        trackTarget(document.elementFromPoint(contact.x, contact.y), contact.y);
     }
 
     function autoScroll() {
-        if (!touch || !ghost) return;
+        if (!contact || !ghost) return;
+        if (!list.isConnected || source?.parentElement !== list) return reset();
         const scroller = getScrollContainer();
         if (scroller) {
             const bounds = scroller.getBoundingClientRect();
             const margin = 44;
-            const distance = touch.y < bounds.top + margin ? touch.y - bounds.top - margin
-                : touch.y > bounds.bottom - margin ? touch.y - bounds.bottom + margin : 0;
+            const distance = contact.y < bounds.top + margin ? contact.y - bounds.top - margin
+                : contact.y > bounds.bottom - margin ? contact.y - bounds.bottom + margin : 0;
             if (distance) {
                 scroller.scrollTop += Math.max(-16, Math.min(16, distance * 0.28));
-                updateTouchTarget();
+                updateContactTarget();
             }
         }
         frame = requestAnimationFrame(autoScroll);
     }
 
-    function startTouchDrag(row) {
+    function startContactDrag(row) {
         pending = 0;
-        if (!touch || !canDrag() || !row.isConnected) return;
+        if (!contact || !canDrag() || !row.isConnected) return reset();
         source = row;
         source.classList.add('sgp-dragging');
         const bounds = row.getBoundingClientRect();
-        ghost = row.cloneNode(true);
+        ghost = document.createElement('div');
         ghost.className = 'sgp-touch-drag-ghost';
         ghost.textContent = row.querySelector('.completion_prompt_manager_prompt_name, .pgm-group-name')?.textContent?.trim() ?? '';
         ghost.setAttribute('aria-hidden', 'true');
@@ -125,48 +135,91 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         ghost.style.width = `${bounds.width}px`;
         document.body.append(ghost);
         moved = true;
-        updateTouchTarget();
+        updateContactTarget();
         frame = requestAnimationFrame(autoScroll);
     }
 
-    list.addEventListener('touchstart', event => {
-        moved = false;
-        if (event.touches.length !== 1 || !canDrag()) {
+    function trackContact(point) {
+        contact.x = point.clientX;
+        contact.y = point.clientY;
+        if (source) return updateContactTarget();
+        const distance = Math.hypot(contact.x - contact.startX, contact.y - contact.startY);
+        if (contact.handle) {
+            if (distance >= 4) startContactDrag(contact.row);
+        } else if (distance > 9) {
+            // Moving before a whole-row long press is ordinary scrolling.
             reset();
-            return;
         }
+    }
+
+    // Do not infer the actual device from the primary pointer media query.
+    // A touchscreen laptop can use mouse, pen and touch on the very same list.
+    list.addEventListener('pointerdown', event => {
+        if (contact || source || event.button !== 0 || event.isPrimary === false) return;
+        moved = false;
+        const handle = event.target.closest?.(HANDLE_SELECTOR);
+        const row = findRow(handle);
+        if (!row || !canDrag()) return;
+        event.preventDefault();
+        const { pointerId, clientX: x, clientY: y } = event;
+        contact = { pointerId, row, handle: true, x, y, startX: x, startY: y };
+        // Document listeners also work when a WebView has no pointer capture.
+        try { list.setPointerCapture?.(pointerId); } catch { /* already released */ }
+    }, capture);
+    document.addEventListener('pointermove', event => {
+        if (contact?.pointerId == null || event.pointerId !== contact.pointerId) return;
+        if (!canDrag() || (event.pointerType === 'mouse' && !event.buttons)) return reset();
+        event.preventDefault();
+        trackContact(event);
+    }, capture);
+    document.addEventListener('pointerup', event => {
+        if (contact?.pointerId == null || event.pointerId !== contact.pointerId) return;
+        if (source) {
+            event.preventDefault();
+            trackContact(event);
+        }
+        finish(true);
+    }, capture);
+    const cancelPointer = event => {
+        if (contact?.pointerId != null && event.pointerId === contact.pointerId) reset();
+    };
+    document.addEventListener('pointercancel', cancelPointer, capture);
+    list.addEventListener('lostpointercapture', cancelPointer, listenerOptions);
+    window.addEventListener('blur', reset, listenerOptions);
+
+    list.addEventListener('touchstart', event => {
+        if (event.touches.length !== 1) return reset();
+        if (contact || source || !canDrag()) return;
+        moved = false;
         const row = findRow(event.target);
         const handle = event.target.closest(HANDLE_SELECTOR);
         if (!row || (!handle && (!wholeRow || row.matches('.sgp-group') || event.target.closest(CONTROL_SELECTOR)))) return;
-        const point = event.touches[0];
-        touch = { id: point.identifier, x: point.clientX, y: point.clientY, startX: point.clientX, startY: point.clientY };
-        pending = window.setTimeout(() => startTouchDrag(row), 420);
-    }, { ...listenerOptions, passive: true });
+        const { identifier: id, clientX: x, clientY: y } = event.touches[0];
+        contact = { id, row, handle: !!handle, x, y, startX: x, startY: y };
+        if (handle) event.preventDefault();
+        else pending = window.setTimeout(() => startContactDrag(row), 420);
+    }, capture);
 
     document.addEventListener('touchmove', event => {
-        if (!touch) return;
-        const point = [...event.touches].find(item => item.identifier === touch.id);
-        if (!point || event.touches.length !== 1 || !canDrag()) {
-            reset();
-            return;
-        }
-        touch.x = point.clientX;
-        touch.y = point.clientY;
-        if (!source) {
-            if (Math.hypot(touch.x - touch.startX, touch.y - touch.startY) > 9) reset();
-            return;
-        }
-        if (event.cancelable) event.preventDefault();
-        updateTouchTarget();
-    }, { ...listenerOptions, passive: false });
+        if (!contact || contact.pointerId != null) return;
+        const point = [...event.touches].find(item => item.identifier === contact.id);
+        if (!point || event.touches.length !== 1 || !canDrag()) return reset();
+        if ((source || contact.handle) && event.cancelable) event.preventDefault();
+        trackContact(point);
+    }, capture);
     document.addEventListener('touchend', event => {
-        if (!touch || ![...event.changedTouches].some(item => item.identifier === touch.id)) return;
-        if (source && event.cancelable) event.preventDefault();
+        if (!contact || contact.pointerId != null) return;
+        const point = [...event.changedTouches].find(item => item.identifier === contact.id);
+        if (!point) return;
+        if (source) {
+            if (event.cancelable) event.preventDefault();
+            trackContact(point);
+        }
         finish(true);
-    }, { ...listenerOptions, passive: false });
-    document.addEventListener('touchcancel', reset, listenerOptions);
+    }, capture);
+    document.addEventListener('touchcancel', () => { if (contact && contact.pointerId == null) reset(); }, capture);
     list.addEventListener('contextmenu', event => {
-        if (touch || moved) event.preventDefault();
+        if (contact || moved) event.preventDefault();
     }, listenerOptions);
     list.addEventListener('click', event => {
         if (!moved) return;

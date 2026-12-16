@@ -2688,6 +2688,27 @@ textarea.sgp-code-source {
     opacity: .52;
 }
 
+/* Reserve touch gestures only on actual handles. Keep the rest of the list scrollable. */
+#completion_prompt_manager #completion_prompt_manager_list > li:is(.sgp-row, .sgp-group) > :is(.drag-handle[data-sgp-row-handle], .sgp-block-drag[data-sgp-drag-block]) {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch !important;
+    min-inline-size: 1.25rem;
+    min-block-size: 1.5rem;
+    margin-block-start: 0 !important;
+    touch-action: none !important;
+    pointer-events: auto !important;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    cursor: grab;
+}
+
+#completion_prompt_manager_list > li.sgp-dragging > :is([data-sgp-row-handle], [data-sgp-drag-block]) {
+    cursor: grabbing;
+}
+
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > :is(.sgp-group-toggle, .completion_prompt_manager_prompt_name) {
     grid-area: name !important;
     width: auto !important;
