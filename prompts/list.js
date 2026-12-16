@@ -228,6 +228,7 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
     row.dataset.sgpGroupMember = groupId;
     row.dataset.sgpBlock = blockId || groupId || identifier;
     row.draggable = Boolean(dragEnabled && !isCoarsePointer());
+    row.classList.toggle('sgp-hold-drag', Boolean(dragEnabled && settings.promptMobileWholeRowDrag));
 
     const nameCell = row.querySelector(`.${getPrefix()}prompt_manager_prompt_name`);
     if (grouped) wrapPromptName(nameCell);
@@ -776,6 +777,7 @@ function openRowMoveMenu(anchor, identifier) {
     if (!prompt) return;
     const groupId = state.assignments[identifier] || '';
 
+    const preset = getPresetName();
     const options = ['<option value="__none"' + (groupId ? '' : ' selected') + '>未分组</option>']
         .concat(state.groups.map(group => `<option value="${escapeHtml(group.id)}" ${group.id === groupId ? 'selected' : ''}>${escapeHtml(group.name)}</option>`))
         .join('');
@@ -791,6 +793,9 @@ function openRowMoveMenu(anchor, identifier) {
     `;
     document.getElementById('srg-root')?.appendChild(menu) ?? document.body.appendChild(menu);
 
+    // The picker lives outside the drawer. Keep ST's HTML-level outside-tap
+    // handler from closing the drawer as the native select is opened.
+    for (const type of ['touchstart', 'mousedown']) menu.addEventListener(type, event => event.stopPropagation());
     const rect = anchor.getBoundingClientRect();
     const gap = 6;
     const width = menu.offsetWidth || 220;
@@ -803,8 +808,11 @@ function openRowMoveMenu(anchor, identifier) {
 
     menu.querySelector('[data-sgp-menu-move]')?.addEventListener('change', event => {
         const value = event.currentTarget.value;
+        if (!menu.isConnected || getPresetName() !== preset || !getOrderEntry(identifier)) return;
         closeRowMenu();
-        assignPrompt(identifier, value === '__none' ? '' : value);
+        const destination = value === '__none' ? '' : value;
+        if (destination && !findGroup(readState(), destination)) return;
+        assignPrompt(identifier, destination);
         view.selection.delete(identifier);
         rerender();
     });
@@ -1356,7 +1364,7 @@ function dropPrompt(source, target, after) {
 export function bindGlobalRowMenuDismissal() {
     const dismiss = event => {
         const rowMenu = document.getElementById(MENU_ID);
-        if (rowMenu && !rowMenu.contains(event.target) && !event.target?.closest?.('[data-sgp-menu]')) closeRowMenu();
+        if (rowMenu?.contains(event.target)) return;
         if (!event.target?.closest?.('.sgp-row-actions-open')) closeRowMenu();
         if (!event.target?.closest?.('.sgp-group-actions-open')) closeGroupMenu();
         const library = document.getElementById(LIBRARY_HOST_ID);

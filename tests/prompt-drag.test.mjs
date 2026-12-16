@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { bindGlobalRowMenuDismissal } from '../prompts/list.js';
 import { bindPromptDrag, cancelPromptDrag } from '../prompts/drag.js';
 import { buildPromptBlocks, movePromptItems, serializePromptBlocks } from '../prompts/group-model.js';
 
@@ -10,7 +11,7 @@ window.setTimeout = (fn, ms) => { timers.set(ms, fn); return ms; };
 globalThis.clearTimeout = id => timers.delete(id);
 globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
-let ghost, capture, allowed = true;
+let ghost, capture = null, allowed = true;
 list.isConnected = true;
 list.setPointerCapture = id => { capture = id; };
 list.hasPointerCapture = id => capture === id;
@@ -110,6 +111,47 @@ assert.deepEqual(moves.pop(),['a','b',true]);
 send(list,'dragstart',b);
 send(list,'drop',a,{clientY:6});
 assert.deepEqual(moves.pop(),['b','a',false]);
+// Phone WebViews may report pointerdown AND touchstart and then cancel the
+// pointer stream. Only touchend commits, even if the pointer stream resumes.
+a.nextElementSibling = b;
+b.previousElementSibling = a;
+const before = moves.length;
+pointer('pointerdown',15);
+send(list,'touchstart',a.handle,{touches:points(15)});
+pointer('pointercancel',18);
+send(document,'touchmove',a.handle,{touches:points(52)});
+assert.ok(b.classList.contains('sgp-insert-after'), 'a single prompt can move down onto the next row');
+send(document,'touchend',a.handle,{changedTouches:points(52)});
+pointer('pointerup',52);
+assert.equal(moves.length,before+1);
+assert.deepEqual(moves.pop(),['a','b',true]);
+assert.deepEqual(serializePromptBlocks(blocks).order.map(x=>x.identifier),['b','a']);
+
+// When whole-row dragging is enabled, the native title is an inspector
+// action. Short taps must still open it and scrolling must stay available.
+bind(true);
+const title = { matches:q=>q==='.prompt-manager-inspect-action', closest: q => q.includes('li.sgp-row') ? b : q.includes('prompt-manager-inspect-action') || q.includes('a,') ? title : null };
+assert.equal(send(list,'touchstart',title,{touches:points(64)}),false);
+send(document,'touchend',title,{changedTouches:points(64)});
+assert.equal(timers.size,0);
+send(list,'touchstart',title,{touches:points(64)});
+assert.ok(timers.has(420),'long press on an actual prompt name');
+timers.get(420)();
+send(document,'touchmove',title,{touches:points(32)});
+send(document,'touchend',title,{changedTouches:points(32)});
+assert.deepEqual(moves.pop(),['b','a',false]);
+assert.equal(moves.length,before);
+const picker = {closest:()=>null};
+let visible = true;
+const menu = {contains:el=>el===picker,remove(){visible=false;}};
+document.getElementById = id => visible && id === 'sgp-row-menu' ? menu : null;
+document.querySelectorAll = () => [];
+const unbind = bindGlobalRowMenuDismissal();
+send(document,'pointerdown',picker);
+assert.ok(visible,'touching the single-entry picker must not dismiss it');
+send(document,'pointerdown',a);
+assert.equal(visible,false);
+unbind();
 cancelPromptDrag();
 assert.equal(pointer('pointerdown',10),false);
 console.log('prompt-drag.test.mjs: handles, order, groups, scroll, cancellation and cleanup verified');

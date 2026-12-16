@@ -40,6 +40,15 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         target = hit;
         const bounds = target.getBoundingClientRect();
         after = y > bounds.top + bounds.height / 2;
+        // On a phone the finger often covers the first half of the next row.
+        // For adjacent siblings, dropping on that half would just reinsert
+        // the entry in its old position. Show and use the actual swap instead.
+        if (contact?.mobile && source.matches('.sgp-row') && target.matches('.sgp-row')
+            && source.dataset.sgpGroupMember === target.dataset.sgpGroupMember
+            && Math.abs(y - contact.startY) >= 10) {
+            if (source.nextElementSibling === target) after = true;
+            if (source.previousElementSibling === target) after = false;
+        }
         const into = target.matches('.sgp-group') && source.matches('.sgp-row');
         target.classList.add(into ? 'sgp-insert-into' : after ? 'sgp-insert-after' : 'sgp-insert-before');
     }
@@ -162,7 +171,10 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
         if (!row || !canDrag()) return;
         event.preventDefault();
         const { pointerId, clientX: x, clientY: y } = event;
-        contact = { pointerId, row, handle: true, x, y, startX: x, startY: y };
+        const mobile = event.pointerType === 'touch';
+        contact = { pointerId, row, mobile, handle: true, x, y, startX: x, startY: y };
+        // Touch browsers already capture the finger on the original element.
+        if (mobile && row.matches('.sgp-row')) return;
         // Document listeners also work when a WebView has no pointer capture.
         try { list.setPointerCapture?.(pointerId); } catch { /* already released */ }
     }, capture);
@@ -189,30 +201,45 @@ export function bindPromptDrag(list, { canDrag, getScrollContainer, onDrop, whol
 
     list.addEventListener('touchstart', event => {
         if (event.touches.length !== 1) return reset();
-        if (contact || source || !canDrag()) return;
-        moved = false;
+        if (source || !canDrag()) return;
         const row = findRow(event.target);
+        if (!row) return;
         const handle = event.target.closest(HANDLE_SELECTOR);
-        if (!row || (!handle && (!wholeRow || row.matches('.sgp-group') || event.target.closest(CONTROL_SELECTOR)))) return;
+        // Phones fire pointerdown before touchstart. Once the finger is known,
+        // track its identifier, ignoring pointercancel and duplicate pointerup.
+        if (contact && !(contact.mobile && contact.pointerId != null && contact.row === row
+            && handle && row.matches('.sgp-row'))) return;
+        if (!handle) {
+            if (!wholeRow || !row.matches('.sgp-row')) return;
+            const control = event.target.closest(CONTROL_SELECTOR);
+            if (control && !control.matches('.prompt-manager-inspect-action')) return;
+        }
+        moved = false;
         const { identifier: id, clientX: x, clientY: y } = event.touches[0];
-        contact = { id, row, handle: !!handle, x, y, startX: x, startY: y };
-        if (handle) event.preventDefault();
-        else pending = window.setTimeout(() => startContactDrag(row), 420);
+        contact = { id, row, mobile: true, handle: !!handle, x, y, startX: x, startY: y };
+        if (handle) {
+            if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
+        } else pending = window.setTimeout(() => startContactDrag(row), 420);
     }, capture);
 
     document.addEventListener('touchmove', event => {
         if (!contact || contact.pointerId != null) return;
-        const point = [...event.touches].find(item => item.identifier === contact.id);
+        const point = Array.from(event.touches).find(item => item.identifier === contact.id);
         if (!point || event.touches.length !== 1 || !canDrag()) return reset();
-        if ((source || contact.handle) && event.cancelable) event.preventDefault();
+        if (source || contact.handle) {
+            if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
+        }
         trackContact(point);
     }, capture);
     document.addEventListener('touchend', event => {
         if (!contact || contact.pointerId != null) return;
-        const point = [...event.changedTouches].find(item => item.identifier === contact.id);
+        const point = Array.from(event.changedTouches).find(item => item.identifier === contact.id);
         if (!point) return;
         if (source) {
             if (event.cancelable) event.preventDefault();
+            event.stopPropagation();
             trackContact(point);
         }
         finish(true);

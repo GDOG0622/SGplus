@@ -2641,7 +2641,7 @@ textarea.sgp-code-source {
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed):has(> :is(.drag-handle:not([hidden]), .sgp-check)) {
-    grid-template: 'handle name tokens actions' auto / 1rem minmax(0, 1fr) max-content max-content !important;
+    grid-template: 'handle name tokens actions' auto / var(--sgp-grip-width, 1rem) minmax(0, 1fr) max-content max-content !important;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-row:not(.sgp-row-selected, .sgp-range-inside, .sgp-range-start, .sgp-range-end, .sgp-dragging, .sgp-insert-before, .sgp-insert-after, .sgp-insert-into) {
@@ -2703,6 +2703,26 @@ textarea.sgp-code-source {
     -webkit-user-select: none;
     -webkit-touch-callout: none;
     cursor: grab;
+}
+
+@media (any-pointer: coarse) {
+    #completion_prompt_manager_list > li.sgp-row:has(> [data-sgp-row-handle]) {
+        --sgp-grip-width: 32px;
+    }
+
+    #completion_prompt_manager #completion_prompt_manager_list > li.sgp-row > .drag-handle[data-sgp-row-handle] {
+        min-inline-size: var(--sgp-grip-width, 32px);
+        min-block-size: 32px;
+        font-size: 1.1rem;
+        opacity: .8;
+    }
+
+    #completion_prompt_manager_list > li.sgp-hold-drag .completion_prompt_manager_prompt_name,
+    #completion_prompt_manager_list > li.sgp-hold-drag .prompt-manager-inspect-action {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
 }
 
 #completion_prompt_manager_list > li.sgp-dragging > :is([data-sgp-row-handle], [data-sgp-drag-block]) {
@@ -2828,7 +2848,7 @@ textarea.sgp-code-source {
     }
 
     #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row:not(.sgp-group-member-collapsed):has(> :is(.drag-handle:not([hidden]), .sgp-check)) {
-        grid-template: 'handle name actions' auto 'handle name tokens' minmax(0, 1fr) / 1rem minmax(0, 1fr) max-content !important;
+        grid-template: 'handle name actions' auto 'handle name tokens' minmax(0, 1fr) / var(--sgp-grip-width, 1rem) minmax(0, 1fr) max-content !important;
     }
 
     #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li > .prompt_manager_prompt_tokens {
