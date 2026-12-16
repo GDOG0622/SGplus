@@ -1,6 +1,6 @@
 export const MODULE_NAME = 'smart_resource_groups';
 export const DISPLAY_NAME = 'SGplus';
-export const VERSION = '3.7.4';
+export const VERSION = '3.8.0';
 
 export const ROOT_ID = 'srg-root';
 export const POPOVER_ID = 'srg-popover';
@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     promptDragOptimization: true,
     promptMobileWholeRowDrag: false,
     promptQuickActions: true,
-    promptFastSwitch: false,
+    promptFastSwitch: true,
     promptScrollOptimization: false,
     promptEditInMenu: false,
     promptSearch: true,
@@ -41,6 +41,17 @@ export const DEFAULT_SETTINGS = Object.freeze({
     enhanceRegex: true,
     regexDragLocked: false,
     regexGroups: {},
+    tokenRefresh: true,
+    regexQuick: true,
+    protectChat: true,
+    longChat: true,
+    streamPaint: true,
+    worldList: true,
+    avatarLazy: true,
+    characterSearch: true,
+    recentDirect: true,
+    chatFiles: true,
+    translationGuard: true,
 });
 
 /** Live bindings: importers observe these reassignments. */

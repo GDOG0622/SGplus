@@ -1,3 +1,4 @@
+import { tokenLabel } from '../performance/tokens.js';
 import { familyKey, normalizeName } from '../grouping.js';
 import {
     bindSearchInput,
@@ -7,6 +8,7 @@ import {
     isCoarsePointer,
     promptText,
     scheduleSave,
+    readHostContext,
     settings,
     toast,
 } from '../shared.js';
@@ -427,10 +429,7 @@ function renderListHeader(state, counts) {
     const locked = Boolean(settings.promptDragLocked);
     const selectedCount = view.selection.size;
     const mutedIds = getMutedPromptIds(state);
-    const tokenTotal = order.reduce((sum, entry) => (
-        sum + (entry?.enabled === false || !entry?.identifier || mutedIds.has(entry.identifier)
-            ? 0 : Number(counts[entry.identifier]) || 0)
-    ), 0);
+    const tokenTotal = tokenLabel(order, counts, mutedIds);
 
     const batchBar = view.selecting
         ? `
@@ -451,7 +450,7 @@ function renderListHeader(state, counts) {
 
     return `
         <li class="${getPrefix()}prompt_manager_list_head sgp-list-head">
-            <span class="sgp-token-total">预设总 Token: ${tokenTotal || '计算中'}</span>
+            <span class="sgp-token-total" title="已启用的预设条目，不含聊天记录、世界书、角色信息和示例对话">预设总 Token: ${tokenTotal}</span>
             <span class="sgp-list-head-actions">
                 <button type="button" class="menu_button fa-solid ${view.groupRange ? 'fa-xmark' : 'fa-folder-plus'}" data-sgp-range-mode title="${view.groupRange ? '取消分组选择' : '创建预设分组'}" aria-label="${view.groupRange ? '取消分组选择' : '创建预设分组'}"></button>
                 ${view.groupRange ? '' : `<button type="button" class="menu_button fa-solid ${view.selecting ? 'fa-xmark' : 'fa-list-check'}" data-sgp-select-mode="${view.selecting ? 'off' : 'on'}" title="${view.selecting ? '取消批量操作' : '批量操作'}" aria-label="${view.selecting ? '取消批量操作' : '批量操作'}"></button>`}
@@ -648,8 +647,12 @@ function toggleEntry(list, identifier) {
     if (prompt && !isToggleAllowed(prompt)) return;
     entry.enabled = entry.enabled === false;
     const counts = getTokenCounts();
-    if (counts && identifier in counts) counts[identifier] = null;
-    saveHostServiceSettings();
+    if (!(settings.tokenRefresh && isGroupingEnabled()) && counts && identifier in counts) counts[identifier] = null;
+    // ST coalesces these saves itself. Avoid allocating a SETTINGS_UPDATED
+    // subscription per click when nobody awaits the result.
+    const live = readHostContext();
+    if (live?.saveSettingsDebounced) live.saveSettingsDebounced();
+    else saveHostServiceSettings();
 
     const prefix = getPrefix();
     for (const row of list.querySelectorAll(`[data-pm-identifier="${CSS.escape(identifier)}"]`)) {

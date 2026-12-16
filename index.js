@@ -1,3 +1,4 @@
+import { cleanupPerformance, downloadRecovery, initPerformance, performanceControls, syncPerformance } from './performance/index.js';
 import {
     adapters,
     cleanupResources,
@@ -74,6 +75,7 @@ function createSettingsPanel() {
                 <div class="srg-settings-group-title">正则列表</div>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="enhanceRegex"><span>接管正则列表（全局 / 角色 / 预设分组）</span></label>
                 <label class="checkbox_label"><input type="checkbox" data-srg-setting="regexDragLocked"><span>锁定正则拖拽（避免误拖）</span></label>
+                ${performanceControls()}
                 <div class="srg-settings-actions">
                     <button type="button" class="menu_button" data-srg-settings-open><span>打开管理器</span></button>
                     <button type="button" class="menu_button" data-srg-settings-all><span>整理全部</span></button>
@@ -86,6 +88,8 @@ function createSettingsPanel() {
         </div>
     `;
     host.appendChild(panel);
+    panel.querySelector('[data-srg-recovery]').addEventListener('click', downloadRecovery);
+    syncPerformance();
 
     for (const input of panel.querySelectorAll('[data-srg-setting]')) {
         const key = input.dataset.srgSetting;
@@ -105,6 +109,7 @@ function createSettingsPanel() {
             if (key === 'enabled' || key === 'enhanceRegex' || key === 'regexDragLocked') {
                 refreshRegexTakeover();
             }
+            syncPerformance();
             updateSettingsStatus();
         });
     }
@@ -183,7 +188,9 @@ async function boot() {
     applyPresetInterfaceCollapse();
     if (migrated) toast(`已迁移旧版 v1.5.5 的 ${migrated} 条手动分组记录`, 'success');
 
+    void initPerformance();
     void initPrompts().then(connected => {
+        syncPerformance();
         if (connected) updateSettingsStatus();
     });
     if (settings.enhanceRegex) void initRegex();
@@ -191,6 +198,7 @@ async function boot() {
 }
 
 function cleanup() {
+    cleanupPerformance();
     cleanupPresetInterfaceCollapse();
     cleanupRegex();
     cleanupPrompts();

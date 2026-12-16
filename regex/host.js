@@ -1,4 +1,4 @@
-import { context, DISPLAY_NAME } from '../shared.js';
+import { context, DISPLAY_NAME, readHostContext } from '../shared.js';
 
 export const SCRIPT_TYPES = { GLOBAL: 0, SCOPED: 1, PRESET: 2 };
 
@@ -48,6 +48,8 @@ export async function connectRegexHost() {
     return false;
 }
 
+export function regexEngine() { return state.engine; }
+
 export function isRegexHostConnected() {
     return state.connected;
 }
@@ -79,8 +81,8 @@ export async function saveScripts(scriptType, scripts) {
 export function scopeKeyFor(scriptType) {
     if (scriptType === SCRIPT_TYPES.GLOBAL) return 'global';
     if (scriptType === SCRIPT_TYPES.SCOPED) {
-        const characters = context?.characters;
-        const avatar = characters?.[context?.characterId]?.avatar;
+        const live = readHostContext() || context;
+        const avatar = live?.characters?.[live.characterId]?.avatar;
         return `scoped:${avatar || 'none'}`;
     }
     try {
@@ -113,5 +115,6 @@ export function setNativeSortableEnabled(enabled) {
 
 /** Character scripts can only be edited for a single selected character. */
 export function isScopedEditable() {
-    return context?.characterId !== undefined && context?.characterId !== null && !context?.groupId;
+    const live = readHostContext() || context;
+    return live?.characterId != null && !live.groupId;
 }

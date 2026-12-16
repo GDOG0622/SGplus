@@ -87,7 +87,8 @@ function bindLifecycleEvents() {
     bind('CHARACTER_PAGE_LOADED', reload);
     bind('PRESET_CHANGED', reload);
     bind('OAI_PRESET_CHANGED_AFTER', reload);
-    bind('SETTINGS_UPDATED', () => scheduleSync(200));
+    // Native list rebuilds are already observed. Avoid regrouping all three lists on every save.
+    bind('SETTINGS_UPDATED', () => { if (!settings.regexQuick) scheduleSync(200); });
     bind('APP_READY', () => scheduleSync(200));
 }
 

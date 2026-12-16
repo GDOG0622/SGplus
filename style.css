@@ -3325,3 +3325,25 @@ textarea.sgp-code-source {
         transition: none;
     }
 }
+
+/* Keep recent messages, editors, menus and draggable rows fully laid out. */
+@supports (content-visibility: auto) {
+    .srg-longChat #chat > .mes:nth-last-child(n+6):not(:focus-within, :has(.edit_textarea, iframe, video, audio, .mes_edit_done:focus)) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 340px;
+    }
+    .srg-worldList #world_popup_entries_list .world_entry:not(:focus-within, :has(.select2-container--open), .ui-sortable-helper) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 62px;
+    }
+    .srg-chatFiles #select_chat_div .select_chat_block_wrapper:not(:focus-within) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 95px;
+    }
+    .srg-avatarLazy :is(#rm_print_characters_block .character_select, #user_avatar_block .avatar-container, .recentChatList .recentChat):not(:focus-within) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 82px;
+    }
+}
+.srg-settings [data-srg-recovery][hidden] { display: none !important; }
+.srg-settings [data-srg-performance-note]:not(:empty) { display: block; margin: 5px 0; }

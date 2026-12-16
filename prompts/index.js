@@ -1,3 +1,4 @@
+import { scheduleTokens } from '../performance/tokens.js';
 import { context, DISPLAY_NAME, isCoarsePointer, settings } from '../shared.js';
 import { refreshPromptEditor, removePromptEditor } from './editor.js';
 import { forgetFavorites, renameFavorites } from './favorites.js';
@@ -44,7 +45,7 @@ let pendingEdit = null;
 let presetGeneration = 0;
 
 export const promptSettingKeys = [
-    'enhancePromptEntries', 'promptDragLocked', 'promptDragOptimization', 'promptMobileWholeRowDrag',
+    'tokenRefresh', 'enhancePromptEntries', 'promptDragLocked', 'promptDragOptimization', 'promptMobileWholeRowDrag',
     'promptQuickActions', 'promptFastSwitch', 'promptScrollOptimization', 'promptEditInMenu', 'promptSearch',
     'promptCodeMirror', 'promptSnapshots', 'promptLibraryEnabled', 'promptFavoritesEnabled', 'promptAutoSaveOnEntryEdit',
 ];
@@ -93,6 +94,12 @@ function bindLifecycleEvents() {
     });
     bind('OAI_PRESET_CHANGED_AFTER', () => {
         const fast = Boolean(settings?.enabled && settings.promptFastSwitch);
+        if (scheduleTokens(fast ? 250 : 1000, true)) {
+            // The native footer's available prompts also belong to the new preset.
+            refreshFromHost({ render: false });
+            getPromptManager()?.render(false);
+            return;
+        }
         refreshFromHost({ render: fast || isGroupingEnabled() });
         if (fast && !isTakeoverEnabled()) getPromptManager()?.render(false);
     });
@@ -112,7 +119,11 @@ function bindLifecycleEvents() {
         forgetFavorites(data?.name);
         refreshSnapshots();
     });
-    bind('CHATCOMPLETION_MODEL_CHANGED', () => invalidateStateCache());
+    bind('CHATCOMPLETION_MODEL_CHANGED', () => {
+        invalidateStateCache();
+        scheduleTokens(250, true);
+    });
+    bind('CHAT_CHANGED', () => scheduleTokens(250, true));
 }
 
 /**

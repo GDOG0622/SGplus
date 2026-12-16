@@ -1,3 +1,4 @@
+import { scheduleTokens } from '../performance/tokens.js';
 import { DISPLAY_NAME } from '../shared.js';
 import { collectWithMutedGroups } from './group-generation.js';
 
@@ -187,6 +188,7 @@ export function saveHostServiceSettings() {
  * Debounced because every call runs a dry-run generation.
  */
 export function scheduleHostRender(delay = 500) {
+    if (scheduleTokens()) return;
     if (state.renderTimer) clearTimeout(state.renderTimer);
     state.renderTimer = window.setTimeout(() => {
         state.renderTimer = 0;
