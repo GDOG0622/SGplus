@@ -1881,22 +1881,8 @@ html.srg-popover-open body {
     box-shadow: inset 3px 0 0 var(--sgp-accent);
 }
 
-/* Keep the checkbox in the same absolute slot the native drag handle uses so
-   entering multi-select mode does not shift the row layout. */
+/* In batch mode the row body toggles the checkbox in the drag handle slot. */
 #completion_prompt_manager #completion_prompt_manager_list li.sgp-row:has(.sgp-check) {
-    position: relative;
-    padding-left: 20px;
-}
-
-#completion_prompt_manager_list .sgp-check {
-    position: absolute;
-    left: 3px;
-    top: 50%;
-    width: 14px;
-    height: 14px;
-    margin: 0;
-    transform: translateY(-50%);
-    accent-color: var(--sgp-accent);
     cursor: pointer;
 }
 
@@ -2682,6 +2668,14 @@ textarea.sgp-code-source {
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-row > .drag-handle[hidden] {
     display: none !important;
+}
+
+#completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > li.sgp-row > input.sgp-check {
+    box-sizing: border-box;
+    inline-size: 1rem !important;
+    block-size: 1rem !important;
+    accent-color: var(--sgp-accent);
+    cursor: pointer;
 }
 
 #completion_prompt_manager #completion_prompt_manager_list:has(> .sgp-list-head) > .sgp-row > :is(.drag-handle, .sgp-check) {

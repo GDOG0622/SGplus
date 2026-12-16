@@ -238,14 +238,14 @@ function decorateNativeRow(row, entry, { dragEnabled, state, grouped, favorite, 
         handle.classList.toggle('ui-sortable-handle', Boolean((dragEnabled || nativeGroupDrag) && !view.selecting));
         handle.toggleAttribute('data-sgp-row-handle', Boolean(dragEnabled && !view.selecting));
     }
-    if (view.selecting && nameCell) {
+    if (view.selecting) {
         const check = document.createElement('input');
         check.type = 'checkbox';
         check.className = 'sgp-check';
         check.dataset.sgpSelectRow = identifier;
         check.checked = view.selection.has(identifier);
         check.setAttribute('aria-label', `选择 ${prompt.name ?? identifier}`);
-        nameCell.before(check);
+        row.prepend(check);
     }
 
     const controls = row.querySelector('.prompt_manager_prompt_controls');
@@ -794,6 +794,7 @@ function openRowMoveMenu(anchor, identifier) {
         const value = event.currentTarget.value;
         closeRowMenu();
         assignPrompt(identifier, value === '__none' ? '' : value);
+        view.selection.delete(identifier);
         rerender();
     });
 }
@@ -892,7 +893,7 @@ function syncBatchBar(list) {
     }
 }
 
-async function runBatchAction(action, list) {
+function runBatchAction(action) {
     const targets = batchTargets();
     if (!targets.length && action !== 'all') return;
     if (action === 'enable' || action === 'disable') {
@@ -921,10 +922,6 @@ async function runBatchAction(action, list) {
         rerender();
         return;
     }
-    if (action === 'move') {
-        rerender();
-    }
-    void list;
 }
 
 function getGroupRangeOrder() {
@@ -1046,22 +1043,42 @@ function bindListEvents(list, { dragEnabled, searching }) {
         rerender();
     });
     list.querySelectorAll('[data-sgp-batch]').forEach(button => {
-        button.addEventListener('click', () => void runBatchAction(button.dataset.sgpBatch, list));
+        button.addEventListener('click', () => runBatchAction(button.dataset.sgpBatch));
     });
     list.querySelector('[data-sgp-batch-move]')?.addEventListener('change', event => {
         const value = event.currentTarget.value;
         const targets = batchTargets();
+        event.currentTarget.value = '';
         if (!value || !targets.length) return;
-        assignPrompts(targets, value === '__none' ? '' : value);
-        toast(`已移动 ${targets.length} 个条目`, 'success');
+        const groupId = value === '__none' ? '' : value;
+        if (groupId && !findGroup(readState(), groupId)) {
+            toast('目标分组已不存在，请重新选择', 'warning');
+            rerender();
+            return;
+        }
+        const changed = assignPrompts(targets, groupId);
+        // End this batch even when the entries were already in place.
+        view.selection.clear();
+        syncBatchBar(list);
+        if (changed) toast(`已移动 ${targets.length} 个条目`, 'success');
+        else toast('所选条目已在目标位置');
         rerender();
     });
     list.querySelectorAll('[data-sgp-select-row]').forEach(input => {
+        const row = input.closest('.sgp-row');
+        // Capture before the host opens the prompt inspector. Leave action buttons alone.
+        row.addEventListener('click', event => {
+            if (!view.selecting || event.target.closest('.sgp-controls-cell, input, button, select, textarea')) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            input.click();
+        }, true);
+        input.addEventListener('click', event => event.stopPropagation());
         input.addEventListener('change', () => {
             const identifier = input.dataset.sgpSelectRow;
             if (input.checked) view.selection.add(identifier);
             else view.selection.delete(identifier);
-            input.closest('.sgp-row')?.classList.toggle('sgp-row-selected', input.checked);
+            row.classList.toggle('sgp-row-selected', input.checked);
             syncBatchBar(list);
         });
     });

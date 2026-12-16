@@ -114,6 +114,9 @@ assert.match(listSource, /row\.classList\.toggle\('sgp-group-member-collapsed', 
 assert.match(listSource, /function syncBatchBar\(list\)/, 'batch controls must react to checkbox changes');
 assert.match(listSource, /control\.disabled = !hasSelection;/, 'batch buttons must become usable as soon as something is selected');
 assert.match(listSource, /syncBatchBar\(list\);/, 'the checkbox handler must refresh the batch bar');
+assert.match(listSource, /row\.addEventListener\('click', event => \{[^}]*\.sgp-controls-cell, input[^}]*input\.click\(\);\s*\}, true\)/, 'batch row clicks must toggle once without intercepting checkboxes or action controls');
+assert.match(listSource, /assignPrompts\(targets, groupId\);[^}]*view\.selection\.clear\(\);\s*syncBatchBar\(list\);/, 'a completed move must clear the prior batch before another move');
+assert.match(styleSource, /input\.sgp-check \{[^}]*inline-size: 1rem !important;[^}]*block-size: 1rem !important;/, 'the host-styled checkbox must retain a clickable area in the handle column');
 assert.match(listSource, /const hasOpenMenu =[\s\S]*?if \(event\.key !== 'Escape' \|\| !hasOpenMenu\) return;[\s\S]*?event\.stopPropagation\(\);/, 'Escape must close only the active inline menu, not the host drawer behind it');
 assert.match(listSource, /const shouldEnable = liveGroup\.enabled === false;\s*setGroupEnabled\(groupId, shouldEnable\);/, 'the mute toast must be decided before the live state is mutated');
 assert.match(listSource, /const group = findGroup\(readState\(\), groupId\);\s*setGroupCollapsed\(groupId, group\?\.collapsed === false\);/, 'collapsing must read the previous value before writing');
